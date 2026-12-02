@@ -717,9 +717,9 @@ input:focus,select:focus{outline:2px solid var(--acc);border-color:transparent}
 .slot:first-of-type{border-top:0}
 .slot .tm{font:600 15px var(--f-disp);width:46px;flex:none;color:var(--mut)}
 .slot .sn{flex:1;min-width:0;font-size:14px}.slot .sn small{display:block;color:var(--mut);font-size:12px}
-.dosebtn{display:flex;align-items:center;gap:6px;background:none;border:0;padding:3px 0 0;margin:0;color:var(--mut);font:12px var(--f-body);cursor:pointer;text-align:left}
-.dosebtn i{font:500 10px var(--f-mono);letter-spacing:.06em;text-transform:uppercase;font-style:normal;border:1px solid var(--line);border-radius:5px;padding:1px 5px}
-.dosebtn.custom{color:var(--acc);font-weight:600}
+.dosebtn{display:flex;width:fit-content;align-items:center;gap:6px;background:transparent;border:1px solid var(--acc);border-radius:8px;padding:5px 9px;margin:5px 0 0;color:var(--acc);font:600 13px var(--f-body);cursor:pointer;text-align:left}
+.dosebtn svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+.dosebtn.custom{background:var(--acc);color:var(--bg)}
 .chk{width:34px;height:34px;flex:none;border-radius:50%;border:1.5px solid var(--line);background:transparent;color:transparent;display:flex;align-items:center;justify-content:center;cursor:pointer}
 .chk svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
 .chk.on{background:var(--good);border-color:var(--good);color:var(--bg)}
@@ -3875,7 +3875,7 @@ function renderSupps() {
 const spEntry = (dk, id, slot) => ((SP.log[dk] || {})[id] || []).find(x => x.s === slot);
 function spDoseBtn(s, t, dk) { // Menge pro Einnahme – antippen, um sie für diesmal zu ändern (optional)
   const e = spEntry(dk, s.id, t), a = e ? (e.a || 0) : (s.dose || 1), diff = e && a !== (s.dose || 1);
-  return `<button class="dosebtn${diff ? ' custom' : ''}" data-id="${s.id}" data-t="${t}">${spNum(a)} ${spU(s.unit, a)}${diff ? ' · angepasst' : ''}<i>ändern</i></button>`;
+  return `<button class="dosebtn${diff ? ' custom' : ''}" data-id="${s.id}" data-t="${t}">${spNum(a)} ${spU(s.unit, a)}<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>`;
 }
 const AMT = { s: null, t: null, dk: null };
 function spOpenAmt(id, t) {
@@ -3964,21 +3964,21 @@ $('#seRefill').onclick = async () => { const s = SP.edit; if (!s || !s.pack) ret
 $('#seDel').onclick = async () => { const s = SP.edit; if (!s || !confirm(`„${s.n}“ wirklich löschen?`)) return; SP.list = SP.list.filter(x => x !== s); await spSave(); $('#supSheet').hidden = true; renderSupps(); };
 $('#spManual').onclick = () => openSup({ n: '', brand: '', unit: 'Kapseln', pack: null, dose: 1, times: ['08:00'], rem: true, img: null }, true);
 // ---- Produktkatalog: Supplement per Name suchen, Packung und Einnahme sind schon eingetragen ----
-// Angaben aus Händlerseiten (Stand 23.11.2026), nicht vom Hersteller selbst – deshalb steht im Formular „bitte mit der Packung prüfen“.
+// Bilder: offizielle Produktbilder der Hersteller (SciTec: scitecshop.de, ESN: esn.com). Angaben aus Händlerseiten (Stand 23.11.2026), nicht vom Hersteller selbst – deshalb steht im Formular „bitte mit der Packung prüfen“.
 const IMG = 'https://images.openfoodfacts.org/images/products/';
 const SP_CAT = [
-  { n: 'Omega-3', b: 'SciTec Nutrition', unit: 'Kapseln', pack: 100, dose: 1, times: ['08:00', '18:00'], note: '2× täglich 1 Weichkapsel (2000 mg Fischöl)', q: 'omega fischöl' },
-  { n: 'Caffeine 100 mg', b: 'SciTec Nutrition', unit: 'Kapseln', pack: 100, dose: 1, times: ['16:00'], note: '1 Kapsel = 100 mg Koffein, 30–60 Min vor dem Training', q: 'koffein caffeine kaffee', img: IMG + '072/863/310/3751/front_fr.9.400.jpg' },
-  { n: 'NAC 500 mg', b: 'SciTec Nutrition', unit: 'Tabletten', pack: 60, dose: 1, times: ['08:00'], note: '1 Tablette täglich mit Wasser, am besten zum Essen', q: 'n-acetylcystein acetyl cystein', chk: 'Händler nennen Tabletten, manche Kapseln' },
-  { n: 'ZMB6', b: 'SciTec Nutrition', unit: 'Kapseln', pack: 60, dose: 1, times: ['21:00'], note: 'Zink, Magnesium, B6 – abends', q: 'zmb zma zink magnesium', img: IMG + '599/910/000/1329/front_fr.4.400.jpg', chk: 'Händler: 1 oder 2 Kapseln täglich' },
-  { n: 'CO-Q10 50 mg', b: 'SciTec Nutrition', unit: 'Kapseln', pack: 100, dose: 1, times: ['08:00'], note: 'zu einer Mahlzeit', q: 'coq10 co q10 coenzym ubichinon', chk: 'Händler: 1–3 Kapseln täglich, Stärke 10 oder 50 mg' },
-  { n: 'Ashwagandha KSM-66', b: 'SciTec Nutrition', unit: 'Kapseln', pack: 60, dose: 1, times: ['20:00'], note: '1 Kapsel täglich mit Wasser', q: 'ashwagandha ksm66 ksm-66' },
-  { n: 'EAA Xpress', b: 'SciTec Nutrition', unit: 'g', pack: 400, dose: 10, times: ['17:30'], note: '10 g in 400 ml Wasser, vor dem Training bzw. zwischen den Mahlzeiten', q: 'eaa aminosäuren xpress express', chk: 'Packung 350 oder 400 g' },
-  { n: 'Creatine Bites', b: 'SciTec Nutrition', unit: 'Tabletten', pack: 240, dose: 4, times: ['09:00'], note: '4 Kautabletten täglich = 3 g Kreatin, jederzeit', q: 'creatin kreatin bites kautabletten' },
-  { n: 'Citrulline Malate 3000 mg', b: 'SciTec Nutrition', unit: 'Kapseln', pack: 90, dose: 3, times: ['17:30'], note: '3 Kapseln = 1 Portion, 30–60 Min vor dem Training', q: 'citrullin malat', img: IMG + '072/863/310/0934/front_fr.4.400.jpg' },
-  { n: 'Beta-Alanin 800 mg', b: 'SciTec Nutrition', unit: 'Kapseln', pack: 150, dose: 5, times: ['17:30'], note: '5 Kapseln täglich, z. B. 2 morgens + 3 vor dem Training', q: 'beta alanin beta-alanine' },
-  { n: 'Vitamin Stack (120 Kapseln)', b: 'ESN', unit: 'Kapseln', pack: 120, dose: 1, times: ['08:00'], note: '1 Kapsel täglich mit reichlich Wasser oder Saft', q: 'vitamin stack multivitamin vitamine' },
-  { n: 'Vitamin Stack (60 Kapseln)', b: 'ESN', unit: 'Kapseln', pack: 60, dose: 1, times: ['08:00'], note: '1 Kapsel täglich mit reichlich Wasser oder Saft', q: 'vitamin stack multivitamin vitamine' },
+  { n: 'Omega-3', b: 'SciTec Nutrition', unit: 'Kapseln', pack: 100, dose: 1, times: ['08:00', '18:00'], note: '2× täglich 1 Weichkapsel (2000 mg Fischöl)', q: 'omega fischöl', img: 'https://scitecshop.de/images/product_images/4798_2108edf3b7c6.webp' },
+  { n: 'Caffeine 100 mg', b: 'SciTec Nutrition', unit: 'Kapseln', pack: 100, dose: 1, times: ['16:00'], note: '1 Kapsel = 100 mg Koffein, 30–60 Min vor dem Training', q: 'koffein caffeine kaffee', img: 'https://scitecshop.de/images/product_images/6617_7088777560dc.webp' },
+  { n: 'NAC 500 mg', b: 'SciTec Nutrition', unit: 'Tabletten', pack: 60, dose: 1, times: ['08:00'], note: '1 Tablette täglich mit Wasser, am besten zum Essen', q: 'n-acetylcystein acetyl cystein', img: 'https://scitecshop.de/images/product_images/17477_5a80860c2ea3.webp', chk: 'Händler nennen Tabletten, manche Kapseln' },
+  { n: 'ZMB6', b: 'SciTec Nutrition', unit: 'Kapseln', pack: 60, dose: 1, times: ['21:00'], note: 'Zink, Magnesium, B6 – abends', q: 'zmb zma zink magnesium', img: 'https://scitecshop.de/images/product_images/6792_9e892db78802.webp', chk: 'Händler: 1 oder 2 Kapseln täglich' },
+  { n: 'CO-Q10 50 mg', b: 'SciTec Nutrition', unit: 'Kapseln', pack: 100, dose: 1, times: ['08:00'], note: 'zu einer Mahlzeit', q: 'coq10 co q10 coenzym ubichinon', img: 'https://scitecshop.de/images/product_images/5149_aa3b9b6af26a.webp', chk: 'Händler: 1–3 Kapseln täglich, Stärke 10 oder 50 mg' },
+  { n: 'Ashwagandha KSM-66', b: 'SciTec Nutrition', unit: 'Kapseln', pack: 60, dose: 1, times: ['20:00'], note: '1 Kapsel täglich mit Wasser', q: 'ashwagandha ksm66 ksm-66', img: 'https://scitecshop.de/images/product_images/17490_055eafb386e3.webp' },
+  { n: 'EAA Xpress', b: 'SciTec Nutrition', unit: 'g', pack: 400, dose: 10, times: ['17:30'], note: '10 g in 400 ml Wasser, vor dem Training bzw. zwischen den Mahlzeiten', q: 'eaa aminosäuren xpress express', img: 'https://scitecshop.de/images/product_images/16046_83030777e52a.webp', chk: 'Packung 350 oder 400 g' },
+  { n: 'Creatine Bites', b: 'SciTec Nutrition', unit: 'Tabletten', pack: 240, dose: 4, times: ['09:00'], note: '4 Kautabletten täglich = 3 g Kreatin, jederzeit', q: 'creatin kreatin bites kautabletten', img: 'https://scitecshop.de/images/product_images/17612_7070490e4193.webp' },
+  { n: 'Citrulline Malate 3000 mg', b: 'SciTec Nutrition', unit: 'Kapseln', pack: 90, dose: 3, times: ['17:30'], note: '3 Kapseln = 1 Portion, 30–60 Min vor dem Training', q: 'citrullin malat', img: 'https://scitecshop.de/images/product_images/7691_ee1e8373766e.webp' },
+  { n: 'Beta-Alanin 800 mg', b: 'SciTec Nutrition', unit: 'Kapseln', pack: 150, dose: 5, times: ['17:30'], note: '5 Kapseln täglich, z. B. 2 morgens + 3 vor dem Training', q: 'beta alanin beta-alanine', img: 'https://scitecshop.de/images/product_images/6619_e9625d749db7.webp' },
+  { n: 'Vitamin Stack (120 Kapseln)', b: 'ESN', unit: 'Kapseln', pack: 120, dose: 1, times: ['08:00'], note: '1 Kapsel täglich mit reichlich Wasser oder Saft', q: 'vitamin stack multivitamin vitamine', img: 'https://cdn.shopify.com/s/files/1/0845/1358/7515/files/VitaminStack_120Caps_2024x2024_shop-CJ4KvV-b_1265dc88-b931-4424-a006-fcac6ab20143.jpg?v=1793203137' },
+  { n: 'Vitamin Stack (60 Kapseln)', b: 'ESN', unit: 'Kapseln', pack: 60, dose: 1, times: ['08:00'], note: '1 Kapsel täglich mit reichlich Wasser oder Saft', q: 'vitamin stack multivitamin vitamine', img: 'https://cdn.shopify.com/s/files/1/0845/1358/7515/files/VitaminStack_120Caps_2024x2024_shop-CJ4KvV-b_1265dc88-b931-4424-a006-fcac6ab20143.jpg?v=1793203137' },
   { n: 'L-Tyrosin', b: 'GEN (German Elite Nutrition)', unit: 'Kapseln', pack: null, dose: null, times: ['08:00'], note: '', q: 'tyrosin l-tyrosin tyrosine gen german elite', chk: 'Keine verlässlichen Angaben gefunden – bitte von der Packung eintragen' }
 ];
 const catNorm = t => String(t || '').toLowerCase().replace(/ä/g, 'a').replace(/ö/g, 'o').replace(/ü/g, 'u').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -5158,7 +5158,7 @@ try {
 } catch (e) { }
 
 // ===================== App-Update (Service Worker) =====================
-const APP_VERSION = '2026.12.02-1521';
+const APP_VERSION = '2026.12.02-1534';
 $('#appVer').textContent = 'App-Version ' + APP_VERSION;
 if ('serviceWorker' in navigator) {
   let reloaded = false;
