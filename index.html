@@ -3832,6 +3832,7 @@ const spTaken = (dk, id, slot) => ((SP.log[dk] || {})[id] || []).some(x => x.s =
 (async () => {
   await ready;
   try { const d = await kvGet('supps'); if (d) { SP.list = d.list || []; SP.log = d.log || {}; } } catch (e) { }
+  try { if (spFillImgs()) await spSave(); } catch (e) { }
   try { const n = Math.round(Number(await kvGet('spSnooze'))); if (n >= 1 && n <= 120) SP.snooze = n; } catch (e) { }
   renderSupps(); spWheelShow();
   if (isNative()) spNativeInit(); else window.addEventListener('load', () => { if (isNative()) spNativeInit(); });
@@ -3977,8 +3978,8 @@ const SP_CAT = [
   { n: 'Creatine Bites', b: 'SciTec Nutrition', unit: 'Tabletten', pack: 240, dose: 4, times: ['09:00'], note: '4 Kautabletten täglich = 3 g Kreatin, jederzeit', q: 'creatin kreatin bites kautabletten', img: 'https://scitecshop.de/images/product_images/17612_7070490e4193.webp' },
   { n: 'Citrulline Malate 3000 mg', b: 'SciTec Nutrition', unit: 'Kapseln', pack: 90, dose: 3, times: ['17:30'], note: '3 Kapseln = 1 Portion, 30–60 Min vor dem Training', q: 'citrullin malat', img: 'https://scitecshop.de/images/product_images/7691_ee1e8373766e.webp' },
   { n: 'Beta-Alanin 800 mg', b: 'SciTec Nutrition', unit: 'Kapseln', pack: 150, dose: 5, times: ['17:30'], note: '5 Kapseln täglich, z. B. 2 morgens + 3 vor dem Training', q: 'beta alanin beta-alanine', img: 'https://scitecshop.de/images/product_images/6619_e9625d749db7.webp' },
-  { n: 'Vitamin Stack (120 Kapseln)', b: 'ESN', unit: 'Kapseln', pack: 120, dose: 1, times: ['08:00'], note: '1 Kapsel täglich mit reichlich Wasser oder Saft', q: 'vitamin stack multivitamin vitamine', img: 'https://cdn.shopify.com/s/files/1/0845/1358/7515/files/VitaminStack_120Caps_2024x2024_shop-CJ4KvV-b_1265dc88-b931-4424-a006-fcac6ab20143.jpg?v=1793203137' },
-  { n: 'Vitamin Stack (60 Kapseln)', b: 'ESN', unit: 'Kapseln', pack: 60, dose: 1, times: ['08:00'], note: '1 Kapsel täglich mit reichlich Wasser oder Saft', q: 'vitamin stack multivitamin vitamine', img: 'https://cdn.shopify.com/s/files/1/0845/1358/7515/files/VitaminStack_120Caps_2024x2024_shop-CJ4KvV-b_1265dc88-b931-4424-a006-fcac6ab20143.jpg?v=1793203137' },
+  { n: 'Vitamin Stack (120 Kapseln)', b: 'ESN', unit: 'Kapseln', pack: 120, dose: 1, times: ['08:00'], note: '1 Kapsel täglich mit reichlich Wasser oder Saft', q: 'vitamin stack multivitamin vitamine komplex', img: 'https://cdn.shopify.com/s/files/1/0845/1358/7515/files/VitaminStack_120Caps_2024x2024_shop-CJ4KvV-b_1265dc88-b931-4424-a006-fcac6ab20143.jpg?v=1793203137' },
+  { n: 'Vitamin Stack (60 Kapseln)', b: 'ESN', unit: 'Kapseln', pack: 60, dose: 1, times: ['08:00'], note: '1 Kapsel täglich mit reichlich Wasser oder Saft', q: 'vitamin stack multivitamin vitamine komplex', img: 'https://cdn.shopify.com/s/files/1/0845/1358/7515/files/VitaminStack_120Caps_2024x2024_shop-CJ4KvV-b_1265dc88-b931-4424-a006-fcac6ab20143.jpg?v=1793203137' },
   { n: 'L-Tyrosin', b: 'GEN (German Elite Nutrition)', unit: 'Kapseln', pack: null, dose: null, times: ['08:00'], note: '', q: 'tyrosin l-tyrosin tyrosine gen german elite', chk: 'Keine verlässlichen Angaben gefunden – bitte von der Packung eintragen' }
 ];
 const catNorm = t => String(t || '').toLowerCase().replace(/ä/g, 'a').replace(/ö/g, 'o').replace(/ü/g, 'u').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -3991,6 +3992,17 @@ function spCatFind(q) {
   const tri = s => { const x = s.replace(/ /g, ''), o = new Set(); for (let i = 0; i + 3 <= x.length; i++) o.add(x.slice(i, i + 3)); return o; };
   const qs = tri(toks.join(' ')); if (toks.join('').length < 5) return [];
   return SP_CAT.map(c => { const h = tri(hayOf(c)); let n = 0; qs.forEach(t => { if (h.has(t)) n++; }); return [c, n / qs.size]; }).filter(x => x[1] >= 0.6).sort((a, b) => b[1] - a[1]).map(x => x[0]);
+}
+// Supplements ohne Bild (oder nur mit Datenbank-Bild) bekommen das Herstellerbild aus dem Katalog (Name passt, Marke passt)
+function spFillImgs() {
+  let n = 0;
+  SP.list.forEach(s => {
+    if (s.img && !s.img.includes('openfoodfacts')) return;
+    const toks = catNorm(s.n).split(' ').filter(Boolean), sb = catNorm(s.brand || ''); if (!toks.length) return;
+    const c = SP_CAT.find(c => { const cb = catNorm(c.b).split(' ')[0]; if (!c.img || (sb && !sb.includes(cb))) return false; const hay = catNorm(c.n + ' ' + c.q); return catNorm(c.n) === toks.join(' ') || (sb && toks.every(t => hay.includes(t))); });
+    if (c && s.img !== c.img) { s.img = c.img; n++; }
+  });
+  return n;
 }
 const spHave = c => SP.list.find(s => catNorm(s.n) === catNorm(c.n) && catNorm(s.brand || '') === catNorm(c.b));
 function spCatRender() {
@@ -5158,7 +5170,7 @@ try {
 } catch (e) { }
 
 // ===================== App-Update (Service Worker) =====================
-const APP_VERSION = '2026.12.02-1534';
+const APP_VERSION = '2026.12.02-1538';
 $('#appVer').textContent = 'App-Version ' + APP_VERSION;
 if ('serviceWorker' in navigator) {
   let reloaded = false;
