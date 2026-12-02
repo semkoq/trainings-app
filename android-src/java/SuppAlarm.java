@@ -20,12 +20,12 @@ import java.text.SimpleDateFormat;
 import java.util.Calendar;
 import java.util.Locale;
 
-/** Supplement-Erinnerungen: pro Uhrzeit ein täglicher Wecker, Benachrichtigung mit Knopf „Genommen“. */
+/** Supplement-Erinnerungen: pro Supplement und Uhrzeit ein täglicher Wecker, eigene Benachrichtigung mit Knopf „Genommen“. */
 public class SuppAlarm extends BroadcastReceiver {
     static final String FIRE = "de.semkoq.trainingsapp.SUPP_FIRE", TAKEN = "de.semkoq.trainingsapp.SUPP_TAKEN";
     static final String SNOOZE = "de.semkoq.trainingsapp.SUPP_SNOOZE", SHOW = "de.semkoq.trainingsapp.SUPP_SHOW";
     static final String CH = "supps";
-    static final int MAXN = 24;
+    static final int MAXN = 96;
 
     static void saveSnooze(Context c, int min) { prefs(c).edit().putInt("snooze", Math.max(1, Math.min(120, min))).apply(); }
     static int snoozeMin(Context c) { return Math.max(1, Math.min(120, prefs(c).getInt("snooze", 10))); }
@@ -50,6 +50,17 @@ public class SuppAlarm extends BroadcastReceiver {
         return PendingIntent.getBroadcast(c, 4100 + i, it, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
+    private static void scheduleOne(Context c, AlarmManager am, int i, JSONObject o, String today) {
+        Calendar t = Calendar.getInstance();
+        t.set(Calendar.HOUR_OF_DAY, o.optInt("h", 8)); t.set(Calendar.MINUTE, o.optInt("m", 0));
+        t.set(Calendar.SECOND, 0); t.set(Calendar.MILLISECOND, 0);
+        boolean doneToday = today.equals(o.optString("skip", ""));
+        if (t.getTimeInMillis() <= System.currentTimeMillis() + 5000 || doneToday) t.add(Calendar.DAY_OF_YEAR, 1);
+        long when = t.getTimeInMillis();
+        if (Build.VERSION.SDK_INT >= 23) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, firePi(c, i));
+        else am.set(AlarmManager.RTC_WAKEUP, when, firePi(c, i));
+    }
+
     static void scheduleAll(Context c) {
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         for (int i = 0; i < MAXN; i++) am.cancel(firePi(c, i));
@@ -57,15 +68,7 @@ public class SuppAlarm extends BroadcastReceiver {
         String today = today();
         for (int i = 0; i < Math.min(a.length(), MAXN); i++) {
             JSONObject o = a.optJSONObject(i);
-            if (o == null) continue;
-            Calendar t = Calendar.getInstance();
-            t.set(Calendar.HOUR_OF_DAY, o.optInt("h", 8)); t.set(Calendar.MINUTE, o.optInt("m", 0));
-            t.set(Calendar.SECOND, 0); t.set(Calendar.MILLISECOND, 0);
-            boolean doneToday = today.equals(o.optString("skip", ""));
-            if (t.getTimeInMillis() <= System.currentTimeMillis() + 5000 || doneToday) t.add(Calendar.DAY_OF_YEAR, 1);
-            long when = t.getTimeInMillis();
-            if (Build.VERSION.SDK_INT >= 23) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, firePi(c, i));
-            else am.set(AlarmManager.RTC_WAKEUP, when, firePi(c, i));
+            if (o != null) scheduleOne(c, am, i, o, today);
         }
     }
 
@@ -82,15 +85,19 @@ public class SuppAlarm extends BroadcastReceiver {
             int i = in.getIntExtra("i", -1);
             JSONObject o = items(c).optJSONObject(i);
             if (o != null && !today().equals(o.optString("skip", ""))) notify(c, i, o);
-            scheduleAll(c);
+            // nur diesen Wecker neu planen: gleichzeitige Wecker anderer Supplements nicht auf morgen schieben
+            if (o != null && i >= 0 && i < MAXN) scheduleOne(c, (AlarmManager) c.getSystemService(Context.ALARM_SERVICE), i, o, today());
+            else scheduleAll(c);
         } else if (TAKEN.equals(act)) {
             int i = in.getIntExtra("i", -1);
             JSONObject o = items(c).optJSONObject(i);
-            if (o != null) {
+            String k = in.getStringExtra("k"), ids = in.getStringExtra("ids"); // aus der Benachrichtigung selbst, nicht vom (evtl. verschobenen) Listenplatz
+            if (k == null && o != null) { k = o.optString("key"); ids = o.optString("ids"); }
+            if (k != null) {
                 try {
                     JSONArray t = new JSONArray(prefs(c).getString("taken", "[]"));
                     JSONObject x = new JSONObject();
-                    x.put("key", o.optString("key")); x.put("ids", o.optString("ids")); x.put("t", System.currentTimeMillis());
+                    x.put("key", k); x.put("ids", ids == null ? "" : ids); x.put("t", System.currentTimeMillis());
                     t.put(x);
                     prefs(c).edit().putString("taken", t.toString()).apply();
                 } catch (Exception ignored) {}
@@ -127,7 +134,7 @@ public class SuppAlarm extends BroadcastReceiver {
         Intent open = new Intent(Intent.ACTION_VIEW, Uri.parse("trainingsapp://supp"), c, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pOpen = PendingIntent.getActivity(c, 4300 + i, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        Intent tk = new Intent(c, SuppAlarm.class).setAction(TAKEN).putExtra("i", i);
+        Intent tk = new Intent(c, SuppAlarm.class).setAction(TAKEN).putExtra("i", i).putExtra("k", o.optString("key", "")).putExtra("ids", o.optString("ids", ""));
         PendingIntent pTk = PendingIntent.getBroadcast(c, 4400 + i, tk, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Intent sz = new Intent(c, SuppAlarm.class).setAction(SNOOZE).putExtra("i", i).putExtra("k", o.optString("key", ""));
         PendingIntent pSz = PendingIntent.getBroadcast(c, 4500 + i, sz, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);

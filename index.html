@@ -4148,10 +4148,10 @@ function spFromProduct(code, res) {
   return s;
 }
 // ---- Erinnerungen über die Android-App ----
-function spSlots() { // pro Uhrzeit eine Benachrichtigung mit allen Supplements dieser Uhrzeit
-  const dk = dayKey(new Date()), by = {};
-  SP.list.filter(s => s.rem !== false).forEach(s => (s.times || []).forEach(t => (by[t] = by[t] || []).push(s)));
-  return Object.keys(by).sort().map(t => { const ss = by[t], [h, m] = t.split(':').map(Number); return { key: t, h, m, title: 'Supplements · ' + t, text: ss.map(s => `${s.n} – ${spNum(s.dose || 1)} ${spU(s.unit, s.dose || 1)}`).join(', '), ids: ss.map(s => s.id).join(','), skip: ss.every(s => spTaken(dk, s.id, t)) ? dk : '' }; });
+function spSlots() { // pro Supplement und Uhrzeit eine eigene Benachrichtigung
+  const dk = dayKey(new Date()), out = [];
+  SP.list.filter(s => s.rem !== false).forEach((s, i) => (s.times || []).forEach(t => { const [h, m] = t.split(':').map(Number); out.push({ key: t + '|' + s.id, h, m, title: s.n, text: `${spNum(s.dose || 1)} ${spU(s.unit, s.dose || 1)} · ${t}`, ids: s.id, skip: spTaken(dk, s.id, t) ? dk : '', _o: i }); }));
+  return out.sort((x, y) => (x.h - y.h) || (x.m - y.m) || (x._o - y._o)).map(({ _o, ...r }) => r);
 }
 // Später-Walze (Minuten, 1-120): eigener kv-Schlüssel 'spSnooze', nicht Teil von supps/Sync
 const spWheelEl = () => $('#spWheel');
@@ -4165,8 +4165,8 @@ async function spPullTaken() { // in der Benachrichtigung auf „Genommen“ get
     const r = await P.suppTaken(), L = (r && r.list) || []; if (!L.length) return;
     for (const x of L) for (const id of String(x.ids || '').split(',')) {
       const s = SP.list.find(y => y.id === id); if (!s) continue;
-      const dk = dayKey(x.t), d = SP.log[dk] = SP.log[dk] || {}, arr = d[id] = d[id] || []; if (arr.some(y => y.s === x.key)) continue;
-      const a = s.dose || 1; arr.push({ s: x.key, a, t: x.t }); if (s.left != null) s.left = Math.max(0, s.left - a);
+      const dk = dayKey(x.t), d = SP.log[dk] = SP.log[dk] || {}, arr = d[id] = d[id] || [], tm = String(x.key).split('|')[0]; if (arr.some(y => y.s === tm)) continue;
+      const a = s.dose || 1; arr.push({ s: tm, a, t: x.t }); if (s.left != null) s.left = Math.max(0, s.left - a);
     }
     await spSave(); if (state.view === 'supps') renderSupps();
   } catch (e) { SP.apkOld = true; }
@@ -5158,7 +5158,7 @@ try {
 } catch (e) { }
 
 // ===================== App-Update (Service Worker) =====================
-const APP_VERSION = '2026.11.24-0704';
+const APP_VERSION = '2026.12.02-1521';
 $('#appVer').textContent = 'App-Version ' + APP_VERSION;
 if ('serviceWorker' in navigator) {
   let reloaded = false;
