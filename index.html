@@ -736,7 +736,7 @@ input:focus,select:focus{outline:2px solid var(--acc);border-color:transparent}
 .shead{font:500 11px var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mut);padding:12px 0 6px;border-bottom:1px solid var(--line)}
 .srow{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
 .srow .sn{flex:1;min-width:0;font:500 15px/1.25 var(--f-body)}.srow .sn small{display:block;font:11px var(--f-mono);color:var(--mut);margin-top:2px}
-.srow .dosebtn{margin:0;flex:none;white-space:nowrap}
+.srow .sn[data-edit]{cursor:pointer}.srow .dosebtn{margin:0;flex:none;white-space:nowrap}
 .srow.done .sn{color:var(--mut);text-decoration:line-through}.srow.done .sn small{text-decoration:none}
 /* ===== Ausdauer-Stufe ===== */
 .endtop{display:flex;justify-content:space-between;align-items:flex-end;gap:12px}
@@ -3869,7 +3869,7 @@ function spSlotsHtml(slots, dk) {
     const G = new Map(); T.get(t).forEach(x => { const k = catNorm(x.s.n) || x.s.id; if (!G.has(k)) G.set(k, []); G.get(k).push(x); });
     const rows = [...G.entries()].map(([, g]) => {
       const all = g.every(x => spTaken(dk, x.s.id, t)), open = g.find(x => !spTaken(dk, x.s.id, t)) || g[0];
-      return `<div class="srow${all ? ' done' : ''}"><div class="sn">${esc(g[0].s.n)}</div>${spDoseBtn(open.s, t, dk)}<button class="chk${all ? ' on' : ''}" data-id="${g.map(x => x.s.id).join(',')}" data-t="${esc(t)}" aria-label="${all ? 'Rückgängig' : 'Genommen'}">${CHECK}</button></div>`;
+      return `<div class="srow${all ? ' done' : ''}"><div class="sn" data-edit="${g[0].s.id}">${esc(g[0].s.n)}</div>${spDoseBtn(open.s, t, dk)}<button class="chk${all ? ' on' : ''}" data-id="${g.map(x => x.s.id).join(',')}" data-t="${esc(t)}" aria-label="${all ? 'Rückgängig' : 'Genommen'}">${CHECK}</button></div>`;
     }).join('');
     return `<div class="shead">${t ? esc(t) + ' Uhr' : 'Ohne Uhrzeit'}</div>${rows}`;
   }).join('');
@@ -3913,7 +3913,7 @@ $('#amtSave').onclick = async () => {
   else { arr.push({ s: t, a, t: Date.now() }); if (s.left != null) s.left = Math.max(0, s.left - a); }
   $('#amtSheet').hidden = true; await spSave(); renderSupps(); toast(`${s.n}: ${spNum(a)} ${spU(s.unit, a)} ✓`);
 };
-document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('.dosebtn'); if (b) spOpenAmt(b.dataset.id, b.dataset.t); });
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('.dosebtn'); if (b) spOpenAmt(b.dataset.id, b.dataset.t); const n = e.target.closest && e.target.closest('.srow .sn[data-edit]'); if (n) { const s = SP.list.find(x => x.id === n.dataset.edit); if (s) openSup(s); } }); // Name antippen = Supplement bearbeiten (Uhrzeiten ändern)
 async function spToggleMany(ids, t) { // ein Knopf kann mehrere gleiche Produkte zur selben Uhrzeit abhaken
   const dk = dayKey(new Date()), all = ids.every(id => spTaken(dk, id, t));
   for (const id of ids) if (spTaken(dk, id, t) === all) await spToggle(id, t);
@@ -5187,7 +5187,7 @@ try {
 } catch (e) { }
 
 // ===================== App-Update (Service Worker) =====================
-const APP_VERSION = '2026.12.06-1200';
+const APP_VERSION = '2026.12.06-1300';
 $('#appVer').textContent = 'App-Version ' + APP_VERSION;
 if ('serviceWorker' in navigator) {
   let reloaded = false;
