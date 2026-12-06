@@ -1587,10 +1587,11 @@ const TYPES_STD = ['Kickboxen', 'Sparring', 'Pratzen', 'Sandsack', 'Intervalle',
 // Eigene Kategorien: Standard-Liste minus ausgeblendete plus selbst angelegte (localStorage 'ta_types'); 'Sonstiges' bleibt immer
 const TYPES = [];
 const TYPES_CFG = (() => { try { const c = JSON.parse(localStorage.getItem('ta_types') || 'null'); if (c) return { hidden: c.hidden || [], custom: c.custom || [] }; } catch (e) { } return { hidden: [], custom: [] }; })();
-function typesApply() { TYPES.length = 0; TYPES.push(...TYPES_STD.filter(t => t === 'Sonstiges' || !TYPES_CFG.hidden.includes(t)), ...TYPES_CFG.custom.filter(t => !TYPES_STD.includes(t))); try { localStorage.setItem('ta_types', JSON.stringify(TYPES_CFG)); } catch (e) { } }
+function typesApply() { TYPES.length = 0; TYPES.push(...TYPES_STD.filter(t => t === 'Sonstiges' || !TYPES_CFG.hidden.includes(t)), ...TYPES_CFG.custom.filter(t => !TYPES_STD.includes(t))); try { localStorage.setItem('ta_types', JSON.stringify(TYPES_CFG)); } catch (e) { }
+  try { if (!TYPES.includes(state.type)) state.type = 'Sonstiges'; if (!TYPES.includes(live.type)) live.type = 'Sonstiges'; renderTypeChips($('#typeChips'), state.type, t => state.type = t); } catch (e) { } } // beim ersten Aufruf gibt es state/live noch nicht
 typesApply();
 const TYPE_EXTRA = ['#e056fd', '#22a6b3', '#f9ca24', '#6ab04c', '#eb4d4b', '#686de0', '#ff7979', '#30336b'];
-const typeColor = t => TYPE_COLORS[t] || TYPE_EXTRA[[...t].reduce((a, c) => a + c.charCodeAt(0), 0) % TYPE_EXTRA.length];
+const typeColor = t => (Object.hasOwn(TYPE_COLORS, t) && TYPE_COLORS[t]) || TYPE_EXTRA[[...t].reduce((a, c) => a + c.charCodeAt(0), 0) % TYPE_EXTRA.length];
 const ZONE_NAMES = ['Z1 Locker', 'Z2 Grundlage', 'Z3 Tempo', 'Z4 Schwelle', 'Z5 Max'];
 // Farben kommen aus den CSS-Variablen (hell/dunkel); bei Theme-Wechsel neu lesen
 let ZONE_COLORS = ['#7c899b', '#4aa3ff', '#3ddc84', '#ffb020', '#ff5252'];
@@ -1684,7 +1685,7 @@ $('#impBack').onclick = () => showView('profile');
 
 // ---------- Typ-Auswahl ----------
 function renderTypeChips(el, sel, onPick) {
-  el.innerHTML = TYPES.map(t => `<button class="chip ${t === sel ? 'on' : ''}" data-t="${t}">${t}</button>`).join('');
+  el.innerHTML = TYPES.map(t => `<button class="chip ${t === sel ? 'on' : ''}" data-t="${esc(t)}">${esc(t)}</button>`).join('');
   el.querySelectorAll('.chip').forEach(b => b.onclick = () => { el.querySelectorAll('.chip').forEach(x => x.classList.remove('on')); b.classList.add('on'); onPick(b.dataset.t); });
 }
 renderTypeChips($('#typeChips'), state.type, t => state.type = t);
@@ -1951,13 +1952,13 @@ function verdict(s) {
     const pr = avgOf(prev, 'hrr60'), pa = avgOf(prev, 'avgHr');
     if (s.hrr60 != null && pr != null) {
       const d = s.hrr60 - pr;
-      out.push(d >= 3 ? `Erholung <b>${Math.round(d)} Schläge besser</b> als dein ${s.type}-Schnitt – Kondition geht hoch.` : d <= -3 ? `Erholung ${Math.round(-d)} Schläge schlechter als sonst – evtl. müde, wenig Schlaf oder härter als sonst trainiert.` : `Erholung auf deinem normalen Niveau.`);
+      out.push(d >= 3 ? `Erholung <b>${Math.round(d)} Schläge besser</b> als dein ${esc(s.type)}-Schnitt – Kondition geht hoch.` : d <= -3 ? `Erholung ${Math.round(-d)} Schläge schlechter als sonst – evtl. müde, wenig Schlaf oder härter als sonst trainiert.` : `Erholung auf deinem normalen Niveau.`);
     }
     if (pa != null) {
       const d = s.avgHr - pa;
-      if (Math.abs(d) >= 4) out.push(d < 0 ? `Ø Puls ${Math.round(-d)} Schläge niedriger als sonst bei ${s.type} – lockerer trainiert oder fitter geworden.` : `Ø Puls ${Math.round(d)} Schläge höher als sonst bei ${s.type} – intensiver als üblich.`);
+      if (Math.abs(d) >= 4) out.push(d < 0 ? `Ø Puls ${Math.round(-d)} Schläge niedriger als sonst bei ${esc(s.type)} – lockerer trainiert oder fitter geworden.` : `Ø Puls ${Math.round(d)} Schläge höher als sonst bei ${esc(s.type)} – intensiver als üblich.`);
     }
-  } else out.push(`Erstes gespeichertes ${s.type}-Training – ab dem nächsten siehst du hier, ob du besser wirst.`);
+  } else out.push(`Erstes gespeichertes ${esc(s.type)}-Training – ab dem nächsten siehst du hier, ob du besser wirst.`);
   const w = weekLoad(s.date);
   if (w.ratio != null && w.ratio > 1.5) out.push(`<b>Achtung:</b> Deine Belastung der letzten 7 Tage ist ${w.ratio.toFixed(1)}× so hoch wie dein Schnitt – Regeneration einplanen.`);
   if (s.maxHr && s.maxHr > state.profile.max && AU(state.profile).max === false) out.push(`Neuer Max-Puls: <b>${s.maxHr}</b> (Profil: ${state.profile.max}). <button class="link" id="setMax">Im Profil übernehmen</button>`);
@@ -2489,7 +2490,7 @@ function renderTiles() {
   });
   const ed = $('#stTypeEdit'); if (!ed) return;
   ed.innerHTML = E ? `<div class="tyadd"><input id="tyNew" maxlength="24" placeholder="Neue Kategorie, z. B. Schwimmen"><button class="btn" id="tyAdd">Hinzufügen</button></div>${TYPES_CFG.hidden.length ? '<button class="link" id="tyReset">Ausgeblendete wiederherstellen</button>' : ''}<button class="link" id="tyDone">Fertig</button>` : '<button class="link" id="tyEdit">Kategorien bearbeiten</button>';
-  const add = () => { const v = $('#tyNew').value.trim().replace(/\s+/g, ' '); if (!v) { toast('Bitte einen Namen eingeben.'); return; } const ex = [...TYPES_STD, ...TYPES_CFG.custom].find(x => x.toLowerCase() === v.toLowerCase()); if (ex) { TYPES_CFG.hidden = TYPES_CFG.hidden.filter(x => x !== ex); } else TYPES_CFG.custom.push(v); typesApply(); live.type = ex || v; renderTiles(); };
+  const add = () => { const v = $('#tyNew').value.trim().replace(/\s+/g, ' '); if (!v) { toast('Bitte einen Namen eingeben.'); return; } const ex = [...TYPES_STD, ...TYPES_CFG.custom].find(x => x.toLowerCase() === v.toLowerCase()); if (ex) { TYPES_CFG.hidden = TYPES_CFG.hidden.filter(x => x !== ex); } else TYPES_CFG.custom.push(v); typesApply(); live.type = ex || v; try { localStorage.setItem('ta_last_type', live.type); } catch (e) { } renderTiles(); };
   if (E) { $('#tyAdd').onclick = add; $('#tyNew').onkeydown = e => { if (e.key === 'Enter') add(); }; $('#tyDone').onclick = () => { tilesEdit = false; renderTiles(); }; const r = $('#tyReset'); if (r) r.onclick = () => { TYPES_CFG.hidden = []; typesApply(); renderTiles(); }; }
   else $('#tyEdit').onclick = () => { tilesEdit = true; renderTiles(); };
 }
@@ -2549,6 +2550,7 @@ function drawLiveChart() {
 function initLive() {
   $('#lvBt').hidden = btOk();
   try { const lt = localStorage.getItem('ta_last_type'); if (lt && TYPES.includes(lt)) live.type = lt; } catch (e) { }
+  if (!TYPES.includes(live.type)) live.type = 'Sonstiges';
   renderTiles(); $('#stGo').onclick = countdownStart;
   document.querySelectorAll('#lvView button').forEach(b => b.onclick = () => { live.view = b.dataset.r; document.querySelectorAll('#lvView button').forEach(x => x.classList.toggle('on', x === b)); drawLiveChart(); });
   renderLiveButtons(); renderLive();
@@ -2914,7 +2916,7 @@ function renderWeek() {
   drawWeek(days);
   const byType = {}; list.forEach(s => { const t = byType[s.type] = byType[s.type] || { n: 0, d: 0, l: 0 }; t.n++; t.d += s.durationSec; t.l += s.trimp || 0; });
   const tot = Object.values(byType).reduce((a, t) => a + (wk.metric === 'load' ? t.l : t.d), 0) || 1;
-  $('#wkTypes').innerHTML = Object.entries(byType).sort((a, b) => b[1].d - a[1].d).map(([ty, t]) => `<div class="wtype"><i style="background:${typeColor(ty)}"></i><span>${ty} <small style="min-width:0">${t.n}×</small></span><span>${fmtDur(t.d)}</span><small>${Math.round((wk.metric === 'load' ? t.l : t.d) / tot * 100)} %</small></div>`).join('') || '<p class="hint">Keine Trainings in dieser Woche.</p>';
+  $('#wkTypes').innerHTML = Object.entries(byType).sort((a, b) => b[1].d - a[1].d).map(([ty, t]) => `<div class="wtype"><i style="background:${typeColor(ty)}"></i><span>${esc(ty)} <small style="min-width:0">${t.n}×</small></span><span>${fmtDur(t.d)}</span><small>${Math.round((wk.metric === 'load' ? t.l : t.d) / tot * 100)} %</small></div>`).join('') || '<p class="hint">Keine Trainings in dieser Woche.</p>';
 }
 function drawWeek(days) {
   const cv = $('#wkChart'), dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = 140;
