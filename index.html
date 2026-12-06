@@ -713,18 +713,12 @@ input:focus,select:focus{outline:2px solid var(--acc);border-color:transparent}
 .stock.low .sl em,.stock.out .sl em{font-style:normal;color:var(--warn);font-weight:600}.stock.out .sl em{color:var(--bad)}
 .stock .sl em{font-style:normal}.stock .sl span,.stock .sl em{white-space:nowrap}
 .stock .ss{font-size:12px;color:var(--mut);margin-top:3px}
-.slot{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
-.slot:first-of-type{border-top:0}
-.slot .tm{font:600 15px var(--f-disp);width:46px;flex:none;color:var(--mut)}
-.slot .sn{flex:1;min-width:0;font-size:14px}.slot .sn small{display:block;color:var(--mut);font-size:12px}
 .dosebtn{display:flex;width:fit-content;align-items:center;gap:6px;background:transparent;border:1px solid var(--acc);border-radius:8px;padding:5px 9px;margin:5px 0 0;color:var(--acc);font:600 13px var(--f-body);cursor:pointer;text-align:left}
 .dosebtn svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
 .dosebtn.custom{background:var(--acc);color:var(--bg)}
 .chk{width:34px;height:34px;flex:none;border-radius:50%;border:1.5px solid var(--line);background:transparent;color:transparent;display:flex;align-items:center;justify-content:center;cursor:pointer}
 .chk svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
 .chk.on{background:var(--good);border-color:var(--good);color:var(--bg)}
-.slot.done .sn{color:var(--mut);text-decoration:line-through}
-.slot.grp .tmrow{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.tmchip{display:flex;align-items:center;gap:5px;min-height:34px;padding:0 12px;border-radius:17px;border:1.5px solid var(--line);background:transparent;color:var(--txt);font:600 14px var(--f-disp);cursor:pointer;text-decoration:none}.tmchip svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}.tmchip.on{background:var(--good);border-color:var(--good);color:var(--bg)}.slot.grp.done .sn{text-decoration:none}
 .sptoday h3 b{color:var(--txt);font-weight:600}
 .sphead{display:flex;gap:12px;align-items:center}
 .swrow{display:flex;justify-content:space-between;align-items:center;margin-top:12px;font-size:14px}
@@ -738,6 +732,12 @@ input:focus,select:focus{outline:2px solid var(--acc);border-color:transparent}
 .scanframe i{position:absolute;left:6%;right:6%;top:50%;height:2px;background:var(--acc);box-shadow:0 0 10px var(--acc)}
 @media (prefers-reduced-motion:no-preference){.scanframe i{animation:scanl 1.6s ease-in-out infinite alternate}}
 @keyframes scanl{from{top:12%}to{top:88%}}
+.spprog{height:4px;border-radius:2px;background:var(--card2);margin:2px 0 6px;overflow:hidden}.spprog i{display:block;height:100%;background:var(--good);border-radius:2px}
+.shead{font:500 11px var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mut);padding:12px 0 6px;border-bottom:1px solid var(--line)}
+.srow{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.srow .sn{flex:1;min-width:0;font:500 15px/1.25 var(--f-body)}.srow .sn small{display:block;font:11px var(--f-mono);color:var(--mut);margin-top:2px}
+.srow .dosebtn{margin:0;flex:none;white-space:nowrap}
+.srow.done .sn{color:var(--mut);text-decoration:line-through}.srow.done .sn small{text-decoration:none}
 /* ===== Ausdauer-Stufe ===== */
 .endtop{display:flex;justify-content:space-between;align-items:flex-end;gap:12px}
 .endlbl{font:600 24px/1.1 var(--f-disp);letter-spacing:.01em}
@@ -3862,13 +3862,16 @@ function spStock(s) {
   return `<div class="stock ${cls}"><div class="sbar"><i style="width:${pct}%"></i></div><div class="sl"><span>noch <b>${spNum(s.left)}</b> ${spU(s.unit, s.left)}</span><em>${msg ? 'reicht <b>' + msg + '</b>' : ''}</em></div><div class="ss">${sub}</div></div>`;
 }
 const spImgHtml = s => s.img ? `<img src="${esc(s.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentNode.innerHTML=PILL">` : PILL;
-// Gleiche Produkte (auch doppelt angelegte) zu einer Zeile stapeln: Name einmal, Uhrzeiten als Knöpfe dahinter
+// Tabelle nach Uhrzeit: pro Zeit eine Überschrift, darunter je Supplement eine gleich aufgebaute Zeile (Name · Menge · Haken)
 function spSlotsHtml(slots, dk) {
-  const G = new Map(); slots.forEach(x => { const k = catNorm(x.s.n) || x.s.id; if (!G.has(k)) G.set(k, []); G.get(k).push(x); });
-  return [...G.values()].map(g => {
-    if (g.length === 1) { const { s, t } = g[0], on = spTaken(dk, s.id, t); return `<div class="slot${on ? ' done' : ''}"><span class="tm">${t || 'Tag'}</span><div class="sn">${esc(s.n)}${spDoseBtn(s, t, dk)}</div><button class="chk${on ? ' on' : ''}" data-id="${s.id}" data-t="${t}" aria-label="${on ? 'Rückgängig' : 'Genommen'}">${CHECK}</button></div>`; }
-    const open = g.find(x => !spTaken(dk, x.s.id, x.t)) || g[g.length - 1], all = g.every(x => spTaken(dk, x.s.id, x.t));
-    return `<div class="slot grp${all ? ' done' : ''}"><div class="sn">${esc(g[0].s.n)}${spDoseBtn(open.s, open.t, dk)}<div class="tmrow">${[...new Set(g.map(x => x.t))].map(t => { const m = g.filter(x => x.t === t), on = m.every(x => spTaken(dk, x.s.id, t)); return `<button class="tmchip${on ? ' on' : ''}" data-id="${m.map(x => x.s.id).join(',')}" data-t="${t}" aria-label="${t || 'Tag'} ${on ? 'Rückgängig' : 'Genommen'}">${t || 'Tag'}${on ? CHECK : ''}</button>`; }).join('')}</div></div></div>`;
+  const T = new Map(); slots.forEach(x => { if (!T.has(x.t)) T.set(x.t, []); T.get(x.t).push(x); });
+  return [...T.keys()].sort((a, b) => (a || '99').localeCompare(b || '99')).map(t => {
+    const G = new Map(); T.get(t).forEach(x => { const k = catNorm(x.s.n) || x.s.id; if (!G.has(k)) G.set(k, []); G.get(k).push(x); });
+    const rows = [...G.entries()].map(([, g]) => {
+      const all = g.every(x => spTaken(dk, x.s.id, t)), open = g.find(x => !spTaken(dk, x.s.id, t)) || g[0];
+      return `<div class="srow${all ? ' done' : ''}"><div class="sn">${esc(g[0].s.n)}</div>${spDoseBtn(open.s, t, dk)}<button class="chk${all ? ' on' : ''}" data-id="${g.map(x => x.s.id).join(',')}" data-t="${esc(t)}" aria-label="${all ? 'Rückgängig' : 'Genommen'}">${CHECK}</button></div>`;
+    }).join('');
+    return `<div class="shead">${t ? esc(t) + ' Uhr' : 'Ohne Uhrzeit'}</div>${rows}`;
   }).join('');
 }
 function renderSupps() {
@@ -3877,8 +3880,8 @@ function renderSupps() {
   slots.sort((a, b) => (a.t || '99').localeCompare(b.t || '99'));
   const done = slots.filter(x => spTaken(dk, x.s.id, x.t)).length, td = $('#spToday');
   td.hidden = !slots.length;
-  td.innerHTML = slots.length ? `<h3>Heute <small>${done} von ${slots.length} genommen</small></h3>` + spSlotsHtml(slots, dk) : '';
-  td.querySelectorAll('.chk,.tmchip').forEach(b => b.onclick = () => spToggleMany(b.dataset.id.split(','), b.dataset.t));
+  td.innerHTML = slots.length ? `<h3>Heute <small>${done} von ${slots.length} genommen</small></h3><div class="spprog"><i style="width:${done / slots.length * 100}%"></i></div>` + spSlotsHtml(slots, dk) : '';
+  td.querySelectorAll('.chk').forEach(b => b.onclick = () => spToggleMany(b.dataset.id.split(','), b.dataset.t));
   $('#spList').innerHTML = L.length ? L.map(s => `<div class="card"><div class="sp" data-open="${s.id}"><div class="spimg">${spImgHtml(s)}</div><div class="spt"><div class="spn">${esc(s.n)}</div>${s.brand ? `<div class="spb">${esc(s.brand)}</div>` : ''}<div class="spd">${spNum(s.dose || 1)} ${spU(s.unit, s.dose || 1)} · ${s.times && s.times.length ? s.times.slice().sort().join(', ') + ' Uhr' : 'ohne feste Uhrzeit'}</div></div><span class="arr" style="color:var(--mut)">›</span></div>${spStock(s)}</div>`).join('')
     : '<p class="empty">Noch keine Supplements.<br>Scann den Barcode auf der Packung – Name, Marke und Bild kommen automatisch.</p>';
   $('#spList').querySelectorAll('[data-open]').forEach(c => c.onclick = () => openSup(SP.list.find(x => x.id === c.dataset.open)));
@@ -3930,8 +3933,8 @@ function spOvRender() {
   slots.sort((a, b) => (a.t || '99').localeCompare(b.t || '99'));
   const done = slots.filter(x => spTaken(dk, x.s.id, x.t)).length;
   c.hidden = false; c.classList.add('spov');
-  c.innerHTML = `<h3><span>Supplements heute <small>${done} von ${slots.length}</small></span><button id="spOvAll">Alle ›</button></h3>` + spSlotsHtml(slots, dk);
-  c.querySelectorAll('.chk,.tmchip').forEach(b => b.onclick = () => spToggleMany(b.dataset.id.split(','), b.dataset.t));
+  c.innerHTML = `<h3><span>Supplements heute <small>${done} von ${slots.length}</small></span><button id="spOvAll">Alle ›</button></h3><div class="spprog"><i style="width:${done / slots.length * 100}%"></i></div>` + spSlotsHtml(slots, dk);
+  c.querySelectorAll('.chk').forEach(b => b.onclick = () => spToggleMany(b.dataset.id.split(','), b.dataset.t));
   $('#spOvAll').onclick = () => goMain('supps');
 }
 { const _rs = renderSupps; renderSupps = function () { _rs(); spOvRender(); }; }
@@ -5184,7 +5187,7 @@ try {
 } catch (e) { }
 
 // ===================== App-Update (Service Worker) =====================
-const APP_VERSION = '2026.12.02-1543';
+const APP_VERSION = '2026.12.06-1200';
 $('#appVer').textContent = 'App-Version ' + APP_VERSION;
 if ('serviceWorker' in navigator) {
   let reloaded = false;
