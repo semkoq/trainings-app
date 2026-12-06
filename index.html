@@ -738,6 +738,8 @@ input:focus,select:focus{outline:2px solid var(--acc);border-color:transparent}
 .srow .sn{flex:1;min-width:0;font:500 15px/1.25 var(--f-body)}.srow .sn small{display:block;font:11px var(--f-mono);color:var(--mut);margin-top:2px}
 .srow .sn[data-edit]{cursor:pointer}.srow .dosebtn{margin:0;flex:none;white-space:nowrap}
 .srow.done .sn{color:var(--mut);text-decoration:line-through}.srow.done .sn small{text-decoration:none}
+.tyedit{margin-top:10px;display:flex;flex-direction:column;align-items:center;gap:8px}.tyadd{display:flex;gap:8px;width:100%}.tyadd input{flex:1;min-width:0}.tyadd .btn{width:auto;padding:0 14px;flex:none}
+.tile{position:relative}.tile.del{border:1px dashed var(--mut)}.tile .tx{position:absolute;top:2px;right:8px;font:600 20px/1 var(--f-disp);color:var(--bad)}
 /* ===== Ausdauer-Stufe ===== */
 .endtop{display:flex;justify-content:space-between;align-items:flex-end;gap:12px}
 .endlbl{font:600 24px/1.1 var(--f-disp);letter-spacing:.01em}
@@ -902,6 +904,7 @@ html,body{background:#000}
   <div class="card">
     <h3>Was trainierst du?</h3>
     <div class="tiles" id="stTiles"></div>
+    <div id="stTypeEdit" class="tyedit"></div>
     <div style="margin-top:12px"><input id="lvNote" placeholder="Notiz (optional), z.B. 5×3 min Sparring"></div>
   </div>
   <div class="card">
@@ -1580,7 +1583,15 @@ function downsample(arr, step = 5) {
 
 
 // ===== UI, Speicher, Vergleich, KI-Coach =====
-const TYPES = ['Kickboxen', 'Sparring', 'Pratzen', 'Sandsack', 'Intervalle', 'Laufen', 'Rudern', 'Kraft', 'Mobility', 'Sonstiges'];
+const TYPES_STD = ['Kickboxen', 'Sparring', 'Pratzen', 'Sandsack', 'Intervalle', 'Laufen', 'Rudern', 'Kraft', 'Mobility', 'Sonstiges'];
+// Eigene Kategorien: Standard-Liste minus ausgeblendete plus selbst angelegte (localStorage 'ta_types'); 'Sonstiges' bleibt immer
+const TYPES = [];
+const TYPES_CFG = (() => { try { const c = JSON.parse(localStorage.getItem('ta_types') || 'null'); if (c) return { hidden: c.hidden || [], custom: c.custom || [] }; } catch (e) { } return { hidden: [], custom: [] }; })();
+function typesApply() { TYPES.length = 0; TYPES.push(...TYPES_STD.filter(t => t === 'Sonstiges' || !TYPES_CFG.hidden.includes(t)), ...TYPES_CFG.custom.filter(t => !TYPES_STD.includes(t))); try { localStorage.setItem('ta_types', JSON.stringify(TYPES_CFG)); } catch (e) { }
+  try { if (!TYPES.includes(state.type)) state.type = 'Sonstiges'; if (!TYPES.includes(live.type)) live.type = 'Sonstiges'; renderTypeChips($('#typeChips'), state.type, t => state.type = t); } catch (e) { } } // beim ersten Aufruf gibt es state/live noch nicht
+typesApply();
+const TYPE_EXTRA = ['#e056fd', '#22a6b3', '#f9ca24', '#6ab04c', '#eb4d4b', '#686de0', '#ff7979', '#30336b'];
+const typeColor = t => (Object.hasOwn(TYPE_COLORS, t) && TYPE_COLORS[t]) || TYPE_EXTRA[[...t].reduce((a, c) => a + c.charCodeAt(0), 0) % TYPE_EXTRA.length];
 const ZONE_NAMES = ['Z1 Locker', 'Z2 Grundlage', 'Z3 Tempo', 'Z4 Schwelle', 'Z5 Max'];
 // Farben kommen aus den CSS-Variablen (hell/dunkel); bei Theme-Wechsel neu lesen
 let ZONE_COLORS = ['#7c899b', '#4aa3ff', '#3ddc84', '#ffb020', '#ff5252'];
@@ -1674,7 +1685,7 @@ $('#impBack').onclick = () => showView('profile');
 
 // ---------- Typ-Auswahl ----------
 function renderTypeChips(el, sel, onPick) {
-  el.innerHTML = TYPES.map(t => `<button class="chip ${t === sel ? 'on' : ''}" data-t="${t}">${t}</button>`).join('');
+  el.innerHTML = TYPES.map(t => `<button class="chip ${t === sel ? 'on' : ''}" data-t="${esc(t)}">${esc(t)}</button>`).join('');
   el.querySelectorAll('.chip').forEach(b => b.onclick = () => { el.querySelectorAll('.chip').forEach(x => x.classList.remove('on')); b.classList.add('on'); onPick(b.dataset.t); });
 }
 renderTypeChips($('#typeChips'), state.type, t => state.type = t);
@@ -1941,13 +1952,13 @@ function verdict(s) {
     const pr = avgOf(prev, 'hrr60'), pa = avgOf(prev, 'avgHr');
     if (s.hrr60 != null && pr != null) {
       const d = s.hrr60 - pr;
-      out.push(d >= 3 ? `Erholung <b>${Math.round(d)} Schläge besser</b> als dein ${s.type}-Schnitt – Kondition geht hoch.` : d <= -3 ? `Erholung ${Math.round(-d)} Schläge schlechter als sonst – evtl. müde, wenig Schlaf oder härter als sonst trainiert.` : `Erholung auf deinem normalen Niveau.`);
+      out.push(d >= 3 ? `Erholung <b>${Math.round(d)} Schläge besser</b> als dein ${esc(s.type)}-Schnitt – Kondition geht hoch.` : d <= -3 ? `Erholung ${Math.round(-d)} Schläge schlechter als sonst – evtl. müde, wenig Schlaf oder härter als sonst trainiert.` : `Erholung auf deinem normalen Niveau.`);
     }
     if (pa != null) {
       const d = s.avgHr - pa;
-      if (Math.abs(d) >= 4) out.push(d < 0 ? `Ø Puls ${Math.round(-d)} Schläge niedriger als sonst bei ${s.type} – lockerer trainiert oder fitter geworden.` : `Ø Puls ${Math.round(d)} Schläge höher als sonst bei ${s.type} – intensiver als üblich.`);
+      if (Math.abs(d) >= 4) out.push(d < 0 ? `Ø Puls ${Math.round(-d)} Schläge niedriger als sonst bei ${esc(s.type)} – lockerer trainiert oder fitter geworden.` : `Ø Puls ${Math.round(d)} Schläge höher als sonst bei ${esc(s.type)} – intensiver als üblich.`);
     }
-  } else out.push(`Erstes gespeichertes ${s.type}-Training – ab dem nächsten siehst du hier, ob du besser wirst.`);
+  } else out.push(`Erstes gespeichertes ${esc(s.type)}-Training – ab dem nächsten siehst du hier, ob du besser wirst.`);
   const w = weekLoad(s.date);
   if (w.ratio != null && w.ratio > 1.5) out.push(`<b>Achtung:</b> Deine Belastung der letzten 7 Tage ist ${w.ratio.toFixed(1)}× so hoch wie dein Schnitt – Regeneration einplanen.`);
   if (s.maxHr && s.maxHr > state.profile.max && AU(state.profile).max === false) out.push(`Neuer Max-Puls: <b>${s.maxHr}</b> (Profil: ${state.profile.max}). <button class="link" id="setMax">Im Profil übernehmen</button>`);
@@ -1983,7 +1994,7 @@ function openSession(s, isNew) {
   v.innerHTML = `
     <div class="shead">
       <button class="back" id="backBtn">‹ ${isNew && s.source !== 'live' && s.source !== 'manuell' ? 'Import' : 'Verlauf'}</button>
-      <div class="stype"><select id="sType">${TYPES.map(t => `<option ${t === s.type ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      <div class="stype"><select id="sType">${[...TYPES, ...(TYPES.includes(s.type) ? [] : [s.type])].map(t => `<option ${t === s.type ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
       <div class="sdate">${fmtDate(s.date)}${s.note ? ' · ' + esc(s.note) : ''}</div>
     </div>
     <div class="card"><div class="kgrid"><div>Dauer<b>${fmtDur(s.durationSec).replace(' min', '<small> min</small>').replace(' h', '<small> h</small>')}</b></div><div>Ø Puls<b>${s.avgHr ?? '–'}</b></div><div>Max<b>${s.maxHr != null ? Math.round(s.maxHr) : '–'}</b></div><div>Belastung<b>${s.trimp ?? '–'}</b></div></div>
@@ -2468,9 +2479,20 @@ function renderLiveButtons() {
   if (live.running) { $('#lvPause').onclick = livePause; $('#lvStop').onclick = liveStop; }
 }
 
+let tilesEdit = false;
 function renderTiles() {
-  $('#stTiles').innerHTML = TYPES.map(t => `<button class="tile ${t === live.type ? 'on' : ''}" data-t="${t}">${t}</button>`).join('');
-  $('#stTiles').querySelectorAll('.tile').forEach(b => b.onclick = () => { live.type = b.dataset.t; try { localStorage.setItem('ta_last_type', live.type); } catch (e) { } renderTiles(); });
+  const box = $('#stTiles'), E = tilesEdit;
+  box.innerHTML = TYPES.map(t => `<button class="tile ${t === live.type ? 'on' : ''}${E && t !== 'Sonstiges' ? ' del' : ''}" data-t="${esc(t)}">${esc(t)}${E && t !== 'Sonstiges' ? '<b class="tx" aria-label="Löschen">×</b>' : ''}</button>`).join('');
+  box.querySelectorAll('.tile').forEach(b => b.onclick = () => {
+    const t = b.dataset.t;
+    if (E) { if (t === 'Sonstiges') return; if (TYPES_STD.includes(t)) { if (!TYPES_CFG.hidden.includes(t)) TYPES_CFG.hidden.push(t); } else TYPES_CFG.custom = TYPES_CFG.custom.filter(x => x !== t); typesApply(); if (live.type === t) live.type = 'Sonstiges'; renderTiles(); return; }
+    live.type = t; try { localStorage.setItem('ta_last_type', live.type); } catch (e) { } renderTiles();
+  });
+  const ed = $('#stTypeEdit'); if (!ed) return;
+  ed.innerHTML = E ? `<div class="tyadd"><input id="tyNew" maxlength="24" placeholder="Neue Kategorie, z. B. Schwimmen"><button class="btn" id="tyAdd">Hinzufügen</button></div>${TYPES_CFG.hidden.length ? '<button class="link" id="tyReset">Ausgeblendete wiederherstellen</button>' : ''}<button class="link" id="tyDone">Fertig</button>` : '<button class="link" id="tyEdit">Kategorien bearbeiten</button>';
+  const add = () => { const v = $('#tyNew').value.trim().replace(/\s+/g, ' '); if (!v) { toast('Bitte einen Namen eingeben.'); return; } const ex = [...TYPES_STD, ...TYPES_CFG.custom].find(x => x.toLowerCase() === v.toLowerCase()); if (ex) { TYPES_CFG.hidden = TYPES_CFG.hidden.filter(x => x !== ex); } else TYPES_CFG.custom.push(v); typesApply(); live.type = ex || v; try { localStorage.setItem('ta_last_type', live.type); } catch (e) { } renderTiles(); };
+  if (E) { $('#tyAdd').onclick = add; $('#tyNew').onkeydown = e => { if (e.key === 'Enter') add(); }; $('#tyDone').onclick = () => { tilesEdit = false; renderTiles(); }; const r = $('#tyReset'); if (r) r.onclick = () => { TYPES_CFG.hidden = []; typesApply(); renderTiles(); }; }
+  else $('#tyEdit').onclick = () => { tilesEdit = true; renderTiles(); };
 }
 async function countdownStart() {
   if (!live.connected) { toast('Erst den Brustgurt verbinden.'); return; }
@@ -2528,6 +2550,7 @@ function drawLiveChart() {
 function initLive() {
   $('#lvBt').hidden = btOk();
   try { const lt = localStorage.getItem('ta_last_type'); if (lt && TYPES.includes(lt)) live.type = lt; } catch (e) { }
+  if (!TYPES.includes(live.type)) live.type = 'Sonstiges';
   renderTiles(); $('#stGo').onclick = countdownStart;
   document.querySelectorAll('#lvView button').forEach(b => b.onclick = () => { live.view = b.dataset.r; document.querySelectorAll('#lvView button').forEach(x => x.classList.toggle('on', x === b)); drawLiveChart(); });
   renderLiveButtons(); renderLive();
@@ -2893,7 +2916,7 @@ function renderWeek() {
   drawWeek(days);
   const byType = {}; list.forEach(s => { const t = byType[s.type] = byType[s.type] || { n: 0, d: 0, l: 0 }; t.n++; t.d += s.durationSec; t.l += s.trimp || 0; });
   const tot = Object.values(byType).reduce((a, t) => a + (wk.metric === 'load' ? t.l : t.d), 0) || 1;
-  $('#wkTypes').innerHTML = Object.entries(byType).sort((a, b) => b[1].d - a[1].d).map(([ty, t]) => `<div class="wtype"><i style="background:${TYPE_COLORS[ty] || '#888'}"></i><span>${ty} <small style="min-width:0">${t.n}×</small></span><span>${fmtDur(t.d)}</span><small>${Math.round((wk.metric === 'load' ? t.l : t.d) / tot * 100)} %</small></div>`).join('') || '<p class="hint">Keine Trainings in dieser Woche.</p>';
+  $('#wkTypes').innerHTML = Object.entries(byType).sort((a, b) => b[1].d - a[1].d).map(([ty, t]) => `<div class="wtype"><i style="background:${typeColor(ty)}"></i><span>${esc(ty)} <small style="min-width:0">${t.n}×</small></span><span>${fmtDur(t.d)}</span><small>${Math.round((wk.metric === 'load' ? t.l : t.d) / tot * 100)} %</small></div>`).join('') || '<p class="hint">Keine Trainings in dieser Woche.</p>';
 }
 function drawWeek(days) {
   const cv = $('#wkChart'), dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = 140;
@@ -2906,7 +2929,7 @@ function drawWeek(days) {
   g.font = '12px ' + MONO; g.textAlign = 'center';
   ['M', 'D', 'M', 'D', 'F', 'S', 'S'].forEach((l, i) => {
     let yb = T + ph;
-    Object.entries(days[i]).forEach(([ty, v]) => { const h = v / mx * ph; g.fillStyle = TYPE_COLORS[ty] || '#888'; g.fillRect(i * bw + bw * 0.18, yb - h, bw * 0.64, h); yb -= h; });
+    Object.entries(days[i]).forEach(([ty, v]) => { const h = v / mx * ph; g.fillStyle = typeColor(ty); g.fillRect(i * bw + bw * 0.18, yb - h, bw * 0.64, h); yb -= h; });
     if (totals[i]) { g.fillStyle = C.txt; g.font = '11px ' + MONO; g.fillText(wk.metric === 'dur' ? (totals[i] >= 60 ? (totals[i] / 60).toFixed(1) + 'h' : Math.round(totals[i]) + "'") : Math.round(totals[i]), i * bw + bw / 2, yb - 4); }
     g.font = (i === todayIdx ? '700 ' : '') + '12px ' + MONO; g.fillStyle = i === todayIdx ? C.acc : C.mut; g.fillText(l, i * bw + bw / 2, H - 5);
   });
@@ -5187,7 +5210,7 @@ try {
 } catch (e) { }
 
 // ===================== App-Update (Service Worker) =====================
-const APP_VERSION = '2026.12.06-1300';
+const APP_VERSION = '2026.12.06-1400';
 $('#appVer').textContent = 'App-Version ' + APP_VERSION;
 if ('serviceWorker' in navigator) {
   let reloaded = false;
