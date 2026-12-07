@@ -90,6 +90,12 @@ public class TrainingService extends Service {
     public String ivCombo = "";
     private final Random rnd = new Random();
     private ToneGenerator tone;
+    // Zonen-Alarm (Puls über/unter Zielzone, auch bei gesperrtem Bildschirm)
+    private final Object zLock = new Object();
+    private boolean zOn = false, zAlarmed = false;
+    private int zLo = 0, zHi = 999, zOut = 0; // zOut: -1 zu tief, 0 in Zone, +1 zu hoch
+    private long zDelay = 10000, zSince = 0, zLastAlarm = 0, zLastHr = 0;
+    private final Object ttsLock = new Object(); // Kombi (Deutsch) und Zonen-Ansage (Englisch) nicht vermischen
 
     public static void start(Context c, String addr) {
         pendingAddress = addr;
@@ -208,6 +214,7 @@ public class TrainingService extends Service {
         if ((flags & 0x08) != 0) o += 2;
         if (val < 25 || val > 240) return;
         hr = val; hrAt = SystemClock.elapsedRealtime();
+        zoneCheck(val, hrAt);
         if ((flags & 0x10) != 0 && recording && !paused) {
             int s = sec();
             synchronized (this) {
@@ -235,6 +242,7 @@ public class TrainingService extends Service {
         if (!recording || p == paused) return;
         if (p) { activeMs += SystemClock.elapsedRealtime() - segStart; paused = true; }
         else { segStart = SystemClock.elapsedRealtime(); paused = false; }
+        zoneReset();
         updateNotif();
     }
     public synchronized void stopRecording() {
@@ -242,8 +250,45 @@ public class TrainingService extends Service {
         if (ivOn) stopIntervals();
         if (!paused) activeMs += SystemClock.elapsedRealtime() - segStart;
         recording = false; paused = false;
+        synchronized (zLock) { zOn = false; }
+        zoneReset();
         if (wake != null && wake.isHeld()) wake.release();
         updateNotif();
+    }
+
+    // ---------------- Zonen-Alarm ----------------
+    public void setZoneAlarm(boolean on, int lo, int hi, long delayMs) {
+        synchronized (zLock) {
+            long d = Math.max(0, delayMs);
+            boolean changed = on != zOn || lo != zLo || hi != zHi || d != zDelay;
+            zOn = on; zLo = lo; zHi = hi; zDelay = d;
+            if (changed || !on) zoneReset();
+        }
+    }
+    private void zoneReset() { synchronized (zLock) { zOut = 0; zSince = 0; zLastAlarm = 0; zAlarmed = false; } }
+    // läuft auf dem BLE-Thread; Ton und Sprache gehen über den Handler auf den Haupt-Thread
+    private void zoneCheck(int v, long now) {
+        synchronized (zLock) {
+            if (zLastHr > 0 && now - zLastHr > 5000) zoneReset(); // nach Funk-Lücke Wartezeit neu zählen
+            zLastHr = now;
+            if (!zOn || !recording || paused) { if (zOut != 0 || zAlarmed) zoneReset(); return; }
+            int out = v < zLo ? -1 : v >= zHi ? 1 : 0;
+            if (out != zOut) {
+                if (out == 0 && zAlarmed) h.post(() -> zoneSay("perfect, stay in the zone"));
+                zOut = out; zSince = now; zAlarmed = false; zLastAlarm = 0;
+                return;
+            }
+            if (out != 0 && now - zSince >= zDelay && (!zAlarmed || now - zLastAlarm >= 30000)) {
+                zAlarmed = true; zLastAlarm = now;
+                final boolean high = out > 0;
+                h.post(() -> { beep(high ? 2 : 1, 150); h.postDelayed(() -> zoneSay(high ? "too high" : "too low"), high ? 500 : 300); });
+            }
+        }
+    }
+    private void zoneSay(String t) {
+        if (tts == null || !ttsOk) return;
+        // QUEUE_ADD: eine laufende Kombi-Ansage wird nicht abgeschnitten
+        synchronized (ttsLock) { try { tts.setLanguage(Locale.US); tts.speak(t, TextToSpeech.QUEUE_ADD, null, "z" + SystemClock.elapsedRealtime()); } catch (Exception ignored) {} }
     }
 
     private int lastSampleSec = -1;
@@ -272,7 +317,7 @@ public class TrainingService extends Service {
     }
     public boolean say(String t) {
         if (tts == null || !ttsOk || t == null) return false;
-        try { tts.speak(t.replace("-", ", "), TextToSpeech.QUEUE_FLUSH, null, "c" + SystemClock.elapsedRealtime()); return true; } catch (Exception e) { return false; }
+        synchronized (ttsLock) { try { tts.setLanguage(Locale.GERMAN); tts.speak(t.replace("-", ", "), TextToSpeech.QUEUE_FLUSH, null, "c" + SystemClock.elapsedRealtime()); return true; } catch (Exception e) { return false; } }
     }
     private void phase(int ph, int round) {
         ivPhase = ph; ivRound = round; ivCombo = ""; ivNextCombo = 2;
