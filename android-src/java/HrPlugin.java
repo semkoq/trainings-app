@@ -207,6 +207,13 @@ public class HrPlugin extends Plugin {
     }
     @PluginMethod public void ivPause(PluginCall call) { TrainingService s = TrainingService.instance; if (s != null) s.ivSetPaused(call.getBoolean("paused", true)); call.resolve(); }
     @PluginMethod public void ivSkip(PluginCall call) { TrainingService s = TrainingService.instance; if (s != null && s.ivOn) s.ivNext(); call.resolve(); }
+    // ---- Zonen-Alarm: Puls < lo zu tief, Puls >= hi zu hoch, Warnung nach delay Sekunden ----
+    @PluginMethod public void zoneAlarm(PluginCall call) {
+        TrainingService s = TrainingService.instance;
+        if (s == null) { call.reject("Kein Dienst"); return; }
+        s.setZoneAlarm(call.getBoolean("on", false), call.getInt("lo", 0), call.getInt("hi", 999), call.getInt("delay", 10) * 1000L);
+        call.resolve();
+    }
     @PluginMethod public void ivStop(PluginCall call) { TrainingService s = TrainingService.instance; if (s != null) s.stopIntervals(); call.resolve(); }
 
     @PluginMethod public void openUrl(PluginCall call) {

@@ -886,6 +886,13 @@ html,body{background:#000}
 .zhead{display:flex;align-items:baseline;gap:10px;margin-top:18px}.zhead b{font:600 14px var(--f-body)}.zhead .hint{margin:0;flex:1}
 #zTab{margin-top:6px}.zprow{display:grid;grid-template-columns:12px 1fr auto;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--line);font-size:13px}#zTab .zprow:first-child{border-top:0}
 .zprow i{width:12px;height:12px;border-radius:50%}.zprow span{font-family:var(--f-mono);letter-spacing:.02em}.zprow label{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--mut)}.zprow input{width:64px;margin:0;padding:6px 8px;text-align:center}
+/* ===== Zonen-Alarm (Live) ===== */
+.zaset{margin:6px 0 10px}.zaset .ivset{padding:6px 0;font-size:14px}.zaset .ivset:last-of-type,.zaset .ivset:has(+ .ivset[hidden]){border-bottom:0}
+.seg.zaseg{float:none}.seg.zaseg button{padding:6px 9px;font-family:var(--f-mono)}
+.zaset .step{gap:10px}.zaset .step button{width:36px;height:36px;font-size:20px}.zaset .step b{font-size:20px;min-width:52px}
+.seg.zaseg button.on[data-z]:not([data-z="0"]){background:var(--zc);color:var(--bg);box-shadow:none}
+.zaseg [data-z="1"]{--zc:var(--z1)}.zaseg [data-z="2"]{--zc:var(--z2)}.zaseg [data-z="3"]{--zc:var(--z3)}.zaseg [data-z="4"]{--zc:var(--z4)}.zaseg [data-z="5"]{--zc:var(--z5)}
+#zaHint{margin-top:2px}
 </style>
 </head>
 <body>
@@ -923,6 +930,11 @@ html,body{background:#000}
   <div class="card page">
     <div id="lvHrBox"><div id="lvHr">--</div><small>bpm</small><div id="lvZone">nicht verbunden</div><div class="zg" id="lvGauge" aria-hidden="true"></div><div class="zgt" id="lvGaugeT"></div></div>
     <div id="lvTime">00:00</div>
+    <div class="zaset" id="zaSet">
+      <div class="ivset"><span>Zielzone</span><div class="seg zaseg" id="zaZones"><button data-z="0">Aus</button><button data-z="1">Z1</button><button data-z="2">Z2</button><button data-z="3">Z3</button><button data-z="4">Z4</button><button data-z="5">Z5</button></div></div>
+      <div class="ivset" id="zaDelayRow"><span>Warnen nach</span><div class="step"><button data-d="-5" aria-label="weniger">−</button><b id="zaDelay">10 s</b><button data-d="5" aria-label="mehr">+</button></div></div>
+      <p class="hint" id="zaHint"></p>
+    </div>
     <div class="grid g2">
       <div class="stat"><div class="l">Ø Puls</div><div class="v" id="lvAvg">–</div></div>
       <div class="stat"><div class="l">Max</div><div class="v" id="lvMax">–</div></div>
@@ -2278,6 +2290,9 @@ const live = {
   samples: [], zones: [0, 0, 0, 0, 0], kcal: 0, trimp: 0, sum: 0, n: 0, max: 0,
   type: 'Kickboxen', tick: null, wake: null, lastZone: -1, view: 'all'
 };
+// Zonen-Alarm: Zielzone z (0 = aus) und Wartezeit in s, gemerkt in ta_zalarm
+const ZA = { z: 0, delay: 10 };
+try { const o = JSON.parse(localStorage.getItem('ta_zalarm') || '{}'); if (o.z >= 0 && o.z <= 5) ZA.z = o.z | 0; if (o.delay >= 0 && o.delay <= 60) ZA.delay = Math.round(o.delay / 5) * 5; } catch (e) { }
 // In der Android-APK läuft alles über den nativen Dienst (Bluetooth + Aufzeichnung im Hintergrund)
 const isNative = () => !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
 const HN = (() => { let p = null; return () => p || (p = (window.Capacitor && (Capacitor.Plugins && Capacitor.Plugins.HrNative || (Capacitor.registerPlugin && Capacitor.registerPlugin('HrNative')))) || null); })();
@@ -2360,7 +2375,8 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 function liveStart() {
   if (!live.connected) { toast('Erst den Brustgurt verbinden.'); return; }
-  if (isNative()) HN().start({ type: live.type }).catch(() => { });
+  live.zaReady = !isNative(); live.zaNative = undefined; live.zaSent = null; live.za = null;
+  if (isNative()) HN().start({ type: live.type }).catch(() => { }).then(() => { live.zaReady = true; zaSync(); }); // Alarm erst nach Dienst-Start
   Object.assign(live, { running: true, paused: false, startedAt: new Date(), activeMs: 0, segStart: Date.now(), samples: [], rr: [], rrT: [], rounds: [], zones: [0, 0, 0, 0, 0], kcal: 0, trimp: 0, sum: 0, n: 0, max: 0, lastZone: -1 });
   clearInterval(live.tick); live.tick = setInterval(liveTick, 1000);
   keepAwake(true); renderLiveButtons(); renderLive();
@@ -2370,7 +2386,7 @@ function livePause() {
   if (isNative()) HN().pause({ paused: !live.paused }).catch(() => { });
   if (live.paused) { live.paused = false; live.segStart = Date.now(); keepAwake(true); }
   else { live.activeMs += Date.now() - live.segStart; live.paused = true; }
-  renderLiveButtons(); renderLive();
+  live.za = null; renderLiveButtons(); renderLive();
 }
 
 function liveTick() {
@@ -2385,6 +2401,7 @@ function liveTick() {
     if (z === 4 && live.lastZone !== 4 && navigator.vibrate) navigator.vibrate([120, 80, 120]);
     live.lastZone = z;
   }
+  zaTick(fresh);
   if (fresh && live.samples.length % 15 === 0) saveDraft();
   renderLive();
 }
@@ -2447,7 +2464,7 @@ async function liveStop(e) {
   if (!stopArmed) { stopArmed = true; e.target.textContent = 'Wirklich beenden?'; e.target.classList.add('armed'); setTimeout(() => { stopArmed = false; renderLiveButtons(); }, 3000); return; }
   stopArmed = false;
   if (!live.paused) live.activeMs += Date.now() - live.segStart;
-  live.running = false; live.paused = false; clearInterval(live.tick); keepAwake(false);
+  live.running = false; live.paused = false; clearInterval(live.tick); keepAwake(false); live.za = null; zaSync();
   renderLiveButtons(); renderLive();
   try {
     await ready;
@@ -2509,7 +2526,7 @@ function renderLive() {
   $('#lvHr').textContent = hr ?? '--';
   $('#lvHrBox').style.setProperty('--zc', z >= 0 ? ZONE_COLORS[z] : 'var(--line)');
   $('#lvZone').textContent = hr != null ? `${ZONE_NAMES[z]} · ${Math.floor(hr / p.max * 100)} %` : (live.connected ? 'warte auf Puls …' : 'nicht verbunden');
-  zoneGauge($('#lvGauge'), hr, p); zoneGauge($('#ivGauge'), hr, p); $('#lvGaugeT').textContent = zoneGaugeText(hr, p);
+  zoneGauge($('#lvGauge'), hr, p); zoneGauge($('#ivGauge'), hr, p); $('#lvGaugeT').textContent = zoneGaugeText(hr, p); zaRender();
   const sec = live.running || live.samples.length ? liveSec() : 0;
   $('#lvTime').textContent = fmtClock(sec);
   $('#lvTime').classList.toggle('paused', live.paused);
@@ -2715,6 +2732,48 @@ function kbRand() { // 2–4 Techniken, Fäuste zuerst, am Ende oft ein Kick
 }
 function kbPool() { const k = kbCfg(); return k.mode === 'list' ? k.list.map(x => x.trim()).filter(Boolean) : Array.from({ length: 80 }, kbRand); }
 function webSay(t) { try { const u = new SpeechSynthesisUtterance(t.replace(/-/g, ', ')); u.lang = 'de-DE'; u.rate = 1.15; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (e) { } }
+
+// ===================== ZONEN-ALARM (Live) =====================
+// Grenzen der Zielzone: Puls < lo = zu tief, Puls >= hi = zu hoch (wie zoneOf)
+function zaRange(z) { const b = zoneBounds(state.profile); return { lo: z === 1 ? 0 : b[z - 2], hi: z === 5 ? 999 : b[z - 1] }; }
+function zaSave() { try { localStorage.setItem('ta_zalarm', JSON.stringify({ z: ZA.z, delay: ZA.delay })); } catch (e) { } }
+function zaRender() {
+  const box = $('#zaSet'); if (!box) return;
+  box.querySelectorAll('#zaZones button').forEach(b => b.classList.toggle('on', +b.dataset.z === ZA.z));
+  $('#zaDelayRow').hidden = !ZA.z; $('#zaDelay').textContent = ZA.delay + ' s';
+  let t = 'Wähl eine Zielzone: Die App warnt, wenn dein Puls zu lange darüber oder darunter liegt.';
+  if (ZA.z) { const r = zaRange(ZA.z), g = ZA.z === 1 ? `unter ${r.hi} bpm` : ZA.z === 5 ? `ab ${r.lo} bpm` : `${r.lo}–${r.hi - 1} bpm`; const w = ZA.z === 1 ? '„too high“' : ZA.z === 5 ? '„too low“' : '„too high“ / „too low“'; t = `Z${ZA.z}: ${g}. Piept und sagt ${w}, wenn du ${ZA.delay ? ZA.delay + ' s' : 'kurz'} außerhalb der Zone bist.`; }
+  if ($('#zaHint').textContent !== t) $('#zaHint').textContent = t;
+}
+// An den nativen Dienst geben (nur APK); gleiche Werte werden nicht erneut geschickt
+function zaSync() {
+  if (!isNative() || !live.zaReady) return;
+  const on = ZA.z > 0 && live.running, r = ZA.z ? zaRange(ZA.z) : { lo: 0, hi: 999 };
+  const a = { on, zone: ZA.z, lo: r.lo, hi: r.hi, delay: ZA.delay }, k = JSON.stringify(a);
+  if (k === live.zaSent) return; live.zaSent = k;
+  const P = HN(); if (!P || typeof P.zoneAlarm !== 'function') { live.zaNative = false; return; }
+  P.zoneAlarm(a).then(() => { if (live.running) live.zaNative = true; }, () => { if (live.running) live.zaNative = false; });
+}
+function zaSay(t) { try { const u = new SpeechSynthesisUtterance(t); u.lang = 'en-US'; u.rate = 1.05; speechSynthesis.speak(u); } catch (e) { } }
+// Web-Ersatz (Browser oder alte APK): läuft jede Sekunde aus liveTick
+function zaTick(fresh) {
+  if (isNative()) { zaSync(); if (live.zaNative !== false) { live.za = null; return; } } // so kommen auch Profiländerungen beim Dienst an
+  if (!fresh) { live.za = null; return; } // nach Funk-Lücke Wartezeit neu zählen
+  if (!ZA.z || !live.running || live.paused) return;
+  const r = zaRange(ZA.z), hr = live.hr, o = hr < r.lo ? -1 : hr >= r.hi ? 1 : 0, now = Date.now();
+  let s = live.za; if (!s) s = live.za = { out: o, since: now, alarmed: false, last: 0 };
+  if (o !== s.out) { if (o === 0 && s.alarmed) zaSay('perfect, stay in the zone'); Object.assign(s, { out: o, since: now, alarmed: false, last: 0 }); }
+  if (!o) return;
+  if (s.alarmed ? now - s.last >= 30000 : now - s.since >= ZA.delay * 1000) {
+    s.alarmed = true; s.last = now;
+    if (o > 0) beep(2, 1400); else beep(1, 700);
+    setTimeout(() => zaSay(o > 0 ? 'too high' : 'too low'), 450);
+  }
+}
+function zaChanged() { zaSave(); live.za = null; zaRender(); zaSync(); }
+document.querySelectorAll('#zaZones button').forEach(b => b.onclick = () => { audio(); ZA.z = +b.dataset.z; zaChanged(); });
+document.querySelectorAll('#zaDelayRow .step button').forEach(b => b.onclick = () => { audio(); ZA.delay = Math.min(60, Math.max(0, ZA.delay + +b.dataset.d)); zaChanged(); });
+zaRender();
 function kbSay(t) { const P = isNative() && HN(); if (P && !iv.noTts) { P.say({ text: t }).catch(() => { iv.noTts = true; webSay(t); }); return; } webSay(t); }
 function kbShow(t) { const el = $('#ivCombo'); if (!el || el.textContent === t) return; el.textContent = t; el.classList.remove('new'); if (t) { void el.offsetWidth; el.classList.add('new'); } }
 function kbRender() {
@@ -5210,7 +5269,7 @@ try {
 } catch (e) { }
 
 // ===================== App-Update (Service Worker) =====================
-const APP_VERSION = '2026.12.06-1400';
+const APP_VERSION = '2026.12.07-0704';
 $('#appVer').textContent = 'App-Version ' + APP_VERSION;
 if ('serviceWorker' in navigator) {
   let reloaded = false;
