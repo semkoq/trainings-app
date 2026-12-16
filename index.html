@@ -733,6 +733,11 @@ input:focus,select:focus{outline:2px solid var(--acc);border-color:transparent}
 @media (prefers-reduced-motion:no-preference){.scanframe i{animation:scanl 1.6s ease-in-out infinite alternate}}
 @keyframes scanl{from{top:12%}to{top:88%}}
 .spprog{height:4px;border-radius:2px;background:var(--card2);margin:2px 0 6px;overflow:hidden}.spprog i{display:block;height:100%;background:var(--good);border-radius:2px}
+.spday{display:flex;align-items:center;gap:8px;margin:0 0 8px}.spday .spdb{flex:none;width:40px;height:40px;border-radius:12px;border:1px solid var(--line);background:var(--card2);color:var(--txt);font:600 22px/1 var(--f-body);cursor:pointer}.spday .spdb:disabled{opacity:.35;cursor:default}
+.spday .spdl{flex:1;min-width:0;text-align:center}.spday .spdl b{display:block;font:600 15px var(--f-body)}.spday .spdl small{display:block;font:11px var(--f-mono);color:var(--mut)}
+.spday input[type=date]{flex:none;width:44px;height:40px;opacity:.9;border:1px solid var(--line);border-radius:12px;background:var(--card2);color:var(--txt);padding:0 4px;color-scheme:dark;cursor:pointer}.spday input[type=date]::-webkit-datetime-edit{display:none}.spday input[type=date]::-webkit-calendar-picker-indicator{margin:0;padding:8px;cursor:pointer}
+.spback{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 8px;padding:8px 10px;border-radius:10px;border:1px solid var(--warn);color:var(--warn);font:500 13px var(--f-body)}.spback .chip{flex:none;padding:5px 12px;font-size:13px}
+.spmin{font:12px var(--f-body);color:var(--warn);margin:0 0 8px}
 .shead{font:500 11px var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mut);padding:12px 0 6px;border-bottom:1px solid var(--line)}
 .srow{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
 .srow .sn{flex:1;min-width:0;font:500 15px/1.25 var(--f-body)}.srow .sn small{display:block;font:11px var(--f-mono);color:var(--mut);margin-top:2px}
@@ -4051,14 +4056,34 @@ function spSlotsHtml(slots, dk) {
     return `<div class="shead">${t ? esc(t) + ' Uhr' : 'Ohne Uhrzeit'}</div>${rows}`;
   }).join('');
 }
+// Angezeigter Tag der Supplement-Liste: '' = heute (folgt dem Datum), sonst ein Tag 'JJJJ-MM-TT' zum Nachtragen. Überblick-Karte und Erinnerungen bleiben immer bei heute.
+SP.day = '';
+SP.dayT = ''; // Kalendertag, an dem SP.day gewählt wurde
+const spDay = () => { const t = dayKey(new Date()); if (SP.day && (SP.dayT !== t || SP.day > t || SP.day < spMinDay())) SP.day = ''; return SP.day || t; }; // neuer Kalendertag: zurück auf heute
+const spShift = (dk, n) => { const [y, m, d] = dk.split('-').map(Number); return dayKey(new Date(y, m - 1, d + n, 12)); }; // Kalendertage, ohne Sommerzeit-Fehler
+const spMinDay = () => spShift(dayKey(new Date()), -179); // spSave behält nur 180 Tage
+function spDayName(dk) {
+  const t = dayKey(new Date()); if (dk === t) return 'Heute'; if (dk === spShift(t, -1)) return 'Gestern';
+  return spDayShort(dk);
+}
+function spDayShort(dk) { const [y, m, d] = dk.split('-').map(Number), x = new Date(y, m - 1, d, 12); return ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][x.getDay()] + ' ' + String(d).padStart(2, '0') + '.' + String(m).padStart(2, '0') + '.' + (y !== new Date().getFullYear() ? y : ''); }
+function spGoDay(dk) {
+  const t = dayKey(new Date()), mn = spMinDay();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dk || '')) { renderSupps(); return; }
+  if (dk > t) dk = t; if (dk < mn) { dk = mn; toast('Älter als 180 Tage kann nicht nachgetragen werden.'); }
+  SP.day = dk === t ? '' : dk; SP.dayT = t; renderSupps();
+}
 function renderSupps() {
-  const dk = dayKey(new Date()), L = SP.list;
+  const dk = spDay(), L = SP.list, t0 = dayKey(new Date()), past = dk !== t0, mn = spMinDay();
   const slots = []; L.forEach(s => spTimes(s).forEach(t => slots.push({ s, t })));
   slots.sort((a, b) => (a.t || '99').localeCompare(b.t || '99'));
   const done = slots.filter(x => spTaken(dk, x.s.id, x.t)).length, td = $('#spToday');
   td.hidden = !slots.length;
-  td.innerHTML = slots.length ? `<h3>Heute <small>${done} von ${slots.length} genommen</small></h3><div class="spprog"><i style="width:${done / slots.length * 100}%"></i></div>` + spSlotsHtml(slots, dk) : '';
-  td.querySelectorAll('.chk').forEach(b => b.onclick = () => spToggleMany(b.dataset.id.split(','), b.dataset.t));
+  const bar = `<div class="spday"><button class="spdb" id="spDPrev" aria-label="Vortag"${dk <= mn ? ' disabled' : ''}>‹</button><div class="spdl"><b>${spDayName(dk)}</b>${dk === t0 || dk === spShift(t0, -1) ? `<small>${spDayShort(dk)}</small>` : ''}</div><input type="date" id="spDIn" value="${dk}" min="${mn}" max="${t0}" aria-label="Datum wählen"><button class="spdb" id="spDNext" aria-label="Folgetag"${!past ? ' disabled' : ''}>›</button></div>`
+    + (past ? `<div class="spback"><span>Nachtragen für ${spDayShort(dk)}</span><button class="chip" id="spDToday">Heute</button></div>` : '') + (dk <= mn ? '<p class="spmin">Weiter zurück geht es nicht: Es werden nur die letzten 180 Tage gespeichert.</p>' : '');
+  td.innerHTML = slots.length ? bar + `<h3>${past ? spDayShort(dk) : 'Heute'} <small>${done} von ${slots.length} genommen</small></h3><div class="spprog"><i style="width:${done / slots.length * 100}%"></i></div>` + spSlotsHtml(slots, dk) : '';
+  td.querySelectorAll('.chk').forEach(b => b.onclick = () => spToggleMany(b.dataset.id.split(','), b.dataset.t, dk));
+  if (slots.length) { $('#spDPrev').onclick = () => spGoDay(spShift(dk, -1)); $('#spDNext').onclick = () => spGoDay(spShift(dk, 1)); $('#spDIn').onchange = e => spGoDay(e.target.value); const bt = $('#spDToday'); if (bt) bt.onclick = () => spGoDay(t0); }
   $('#spList').innerHTML = L.length ? L.map(s => `<div class="card"><div class="sp" data-open="${s.id}"><div class="spimg">${spImgHtml(s)}</div><div class="spt"><div class="spn">${esc(s.n)}</div>${s.brand ? `<div class="spb">${esc(s.brand)}</div>` : ''}<div class="spd">${spNum(s.dose || 1)} ${spU(s.unit, s.dose || 1)} · ${s.times && s.times.length ? s.times.slice().sort().join(', ') + ' Uhr' : 'ohne feste Uhrzeit'}</div></div><span class="arr" style="color:var(--mut)">›</span></div>${spStock(s)}</div>`).join('')
     : SP.loadErr ? '<p class="empty">Supplements konnten nicht geladen werden.<br>Zum Schutz wird nichts gespeichert. Bitte App neu öffnen.</p>' : '<p class="empty">Noch keine Supplements.<br>Scann den Barcode auf der Packung – Name, Marke und Bild kommen automatisch.</p>';
   $('#spList').querySelectorAll('[data-open]').forEach(c => c.onclick = () => openSup(SP.list.find(x => x.id === c.dataset.open)));
@@ -4066,14 +4091,14 @@ function renderSupps() {
 const spEntry = (dk, id, slot) => ((SP.log[dk] || {})[id] || []).find(x => x.s === slot);
 function spDoseBtn(s, t, dk) { // Menge pro Einnahme – antippen, um sie für diesmal zu ändern (optional)
   const e = spEntry(dk, s.id, t), a = e ? (e.a || 0) : (s.dose || 1), diff = e && a !== (s.dose || 1);
-  return `<button class="dosebtn${diff ? ' custom' : ''}" data-id="${s.id}" data-t="${t}">${spNum(a)} ${spU(s.unit, a)}<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>`;
+  return `<button class="dosebtn${diff ? ' custom' : ''}" data-id="${s.id}" data-t="${t}" data-dk="${dk}">${spNum(a)} ${spU(s.unit, a)}<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>`;
 }
 const AMT = { s: null, t: null, dk: null };
-function spOpenAmt(id, t) {
-  const s = SP.list.find(x => x.id === id); if (!s) return; const dk = dayKey(new Date()), e = spEntry(dk, id, t);
+function spOpenAmt(id, t, dk) {
+  const s = SP.list.find(x => x.id === id); if (!s) return; dk = dk || dayKey(new Date()); const e = spEntry(dk, id, t);
   Object.assign(AMT, { s, t, dk }); const base = s.dose || 1, big = s.unit === 'g' || s.unit === 'ml';
   $('#amtName').textContent = s.n; $('#amtUnit').textContent = spU(s.unit, 2); $('#amtVal').value = spNum(e ? e.a : base);
-  $('#amtHint').textContent = e ? 'Schon abgehakt – du kannst die Menge nachträglich ändern.' : `Normal: ${spNum(base)} ${spU(s.unit, base)}. Ändere die Menge nur, wenn du diesmal mehr oder weniger genommen hast.`;
+  $('#amtHint').textContent = e ? 'Schon abgehakt – du kannst die Menge nachträglich ändern.' + (dk !== dayKey(new Date()) ? ' (Tag: ' + spDayShort(dk) + ')' : '') : `Normal: ${spNum(base)} ${spU(s.unit, base)}. Ändere die Menge nur, wenn du diesmal mehr oder weniger genommen hast.`;
   const q = big ? [base / 2, base, base * 2] : [...new Set([0.5, 1, 2, 3, 4].concat([base]))].sort((a, b) => a - b);
   $('#amtQuick').innerHTML = q.map(v => `<button class="chip" data-v="${v}">${spNum(v)}</button>`).join('');
   $('#amtQuick').querySelectorAll('.chip').forEach(b => b.onclick = () => { $('#amtVal').value = spNum(+b.dataset.v); });
@@ -4086,21 +4111,25 @@ $('#amtSheet').onclick = e => { if (e.target.id === 'amtSheet') $('#amtSheet').h
 $('#amtSave').onclick = async () => {
   const { s, t, dk } = AMT, a = pnum($('#amtVal').value); if (!s) return; if (!(a > 0 && a <= 1000)) { toast('Bitte eine Menge eingeben.'); return; }
   const d = SP.log[dk] = SP.log[dk] || {}, arr = d[s.id] = d[s.id] || [], e = arr.find(x => x.s === t);
+  const oldLeft = s.left, oldA = e && e.a;
   if (e) { if (s.left != null) s.left = Math.max(0, s.left + (e.a || 0) - a); e.a = a; } // nachträglich geändert: Vorrat korrigieren
   else { arr.push({ s: t, a, t: Date.now() }); if (s.left != null) s.left = Math.max(0, s.left - a); }
-  $('#amtSheet').hidden = true; const ok = await spSave(); renderSupps(); if (ok) toast(`${s.n}: ${spNum(a)} ${spU(s.unit, a)} ✓`); // sonst bleibt die Fehlermeldung von spSave stehen
+  $('#amtSheet').hidden = true; const ok = await spSave();
+  if (!ok) { s.left = oldLeft; if (e) e.a = oldA; else { const i = arr.indexOf(arr.find(x => x.s === t)); if (i >= 0) arr.splice(i, 1); if (!arr.length) delete d[s.id]; if (!Object.keys(d).length) delete SP.log[dk]; } } // nicht gespeichert: Änderung im Speicher zurücknehmen
+  renderSupps(); if (ok) toast(`${s.n}: ${spNum(a)} ${spU(s.unit, a)} ✓`); // sonst bleibt die Fehlermeldung von spSave stehen
 };
-document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('.dosebtn'); if (b) spOpenAmt(b.dataset.id, b.dataset.t); const n = e.target.closest && e.target.closest('.srow .sn[data-edit]'); if (n) { const s = SP.list.find(x => x.id === n.dataset.edit); if (s) openSup(s); } }); // Name antippen = Supplement bearbeiten (Uhrzeiten ändern)
-async function spToggleMany(ids, t) { // ein Knopf kann mehrere gleiche Produkte zur selben Uhrzeit abhaken
-  const dk = dayKey(new Date()), all = ids.every(id => spTaken(dk, id, t));
-  for (const id of ids) if (spTaken(dk, id, t) === all) await spToggle(id, t);
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('.dosebtn'); if (b) spOpenAmt(b.dataset.id, b.dataset.t, b.dataset.dk); const n = e.target.closest && e.target.closest('.srow .sn[data-edit]'); if (n) { const s = SP.list.find(x => x.id === n.dataset.edit); if (s) openSup(s); } }); // Name antippen = Supplement bearbeiten (Uhrzeiten ändern)
+async function spToggleMany(ids, t, dk) { // ein Knopf kann mehrere gleiche Produkte zur selben Uhrzeit abhaken
+  dk = dk || dayKey(new Date()); const all = ids.every(id => spTaken(dk, id, t));
+  for (const id of ids) if (spTaken(dk, id, t) === all) await spToggle(id, t, dk);
 }
-async function spToggle(id, slot) {
+async function spToggle(id, slot, dk) {
   const s = SP.list.find(x => x.id === id); if (!s) return;
-  const dk = dayKey(new Date()), d = SP.log[dk] = SP.log[dk] || {}, arr = d[id] = d[id] || [], i = arr.findIndex(x => x.s === slot);
+  dk = dk || dayKey(new Date()); const d = SP.log[dk] = SP.log[dk] || {}, arr = d[id] = d[id] || [], i = arr.findIndex(x => x.s === slot), oldLeft = s.left, old = i >= 0 ? arr[i] : null;
   if (i >= 0) { if (s.left != null) s.left += arr[i].a || 0; arr.splice(i, 1); }
   else { const a = s.dose || 1; arr.push({ s: slot, a, t: Date.now() }); if (s.left != null) s.left = Math.max(0, s.left - a); }
-  await spSave(); renderSupps();
+  if (!(await spSave())) { s.left = oldLeft; if (old) arr.splice(i, 0, old); else arr.pop(); if (!arr.length) delete d[id]; if (!Object.keys(d).length) delete SP.log[dk]; } // nicht gespeichert: im Speicher zurücknehmen (leere Reste entfernen)
+  renderSupps();
 }
 // Kleine Karte im Überblick: heute abhaken, ohne in den Tab zu wechseln
 function spOvRender() {
@@ -4111,7 +4140,7 @@ function spOvRender() {
   const done = slots.filter(x => spTaken(dk, x.s.id, x.t)).length;
   c.hidden = false; c.classList.add('spov');
   c.innerHTML = `<h3><span>Supplements heute <small>${done} von ${slots.length}</small></span><button id="spOvAll">Alle ›</button></h3><div class="spprog"><i style="width:${done / slots.length * 100}%"></i></div>` + spSlotsHtml(slots, dk);
-  c.querySelectorAll('.chk').forEach(b => b.onclick = () => spToggleMany(b.dataset.id.split(','), b.dataset.t));
+  c.querySelectorAll('.chk').forEach(b => b.onclick = () => spToggleMany(b.dataset.id.split(','), b.dataset.t, dk));
   $('#spOvAll').onclick = () => goMain('supps');
 }
 { const _rs = renderSupps; renderSupps = function () { _rs(); spOvRender(); }; }
@@ -5393,7 +5422,7 @@ try {
 } catch (e) { }
 
 // ===================== App-Update (Service Worker) =====================
-const APP_VERSION = '2026.12.16-0823';
+const APP_VERSION = '2026.12.16-0847';
 $('#appVer').textContent = 'App-Version ' + APP_VERSION;
 if ('serviceWorker' in navigator) {
   let reloaded = false;
