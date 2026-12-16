@@ -1166,6 +1166,7 @@ html,body{background:#000}
     <label class="field" style="margin-top:10px">Zugangsschlüssel (Token)<input id="syToken" type="password" autocapitalize="off" autocomplete="off" placeholder="github_pat_…"></label>
     <div class="lvrow"><button class="btn" id="sySave">Speichern &amp; testen</button><button class="btn ghost" id="syAll">Alles hochladen</button></div>
     <button class="btn ghost" id="syPull" style="margin-top:8px">⬇ Vom Claude-Speicher laden</button>
+    <button class="btn ghost" id="spPull" style="margin-top:8px">Supplements aus GitHub zurückholen</button>
     <p class="hint" id="syStatus">Nicht verbunden.</p>
   </div>
 </section>
@@ -2796,7 +2797,7 @@ $('#pgTabs').querySelectorAll('button').forEach(b => b.onclick = () => goPage(+b
 pager.addEventListener('scroll', () => { const i = Math.round(pager.scrollLeft / (pager.clientWidth + 12)); $('#pgTabs').querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.p === i)); }, { passive: true });
 
 // ===================== SYNC → privates GitHub-Repo (für Claude) =====================
-const sync = { cfg: null, map: {}, busy: false, queue: new Set() };
+const sync = { cfg: null, map: {}, busy: false, queue: new Set(), block: {}, force: {}, warned: {} };
 const kvGet = k => idb.run('kv', 'readonly', s => s.get(k));
 const kvSet = (k, v) => idb.run('kv', 'readwrite', s => s.put(v, k));
 function b64(str) { const by = new TextEncoder().encode(str); let bin = ''; for (let i = 0; i < by.length; i += 0x8000) bin += String.fromCharCode.apply(null, by.subarray(i, i + 0x8000)); return btoa(bin); }
@@ -2815,12 +2816,39 @@ async function gh(method, path, body) {
   if (!r.ok) { const e = new Error('GitHub ' + r.status); e.status = r.status; throw e; }
   return r.status === 204 ? {} : r.json();
 }
-async function putFile(path, text, msg, sha) {
+function ghText(c) { const bin = atob((c && c.content || '').replace(/\n/g, '')), by = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) by[i] = bin.charCodeAt(i); return new TextDecoder().decode(by); }
+// Schutz: supps.json in GitHub nicht überschreiben, wenn dort Supplements stehen, die dieses Handy nie hatte (z. B. nach Datenverlust – erst zurückholen)
+function spForeign(cur) {
+  if (!cur) return false; if (!cur.content) return true;
+  let r; try { r = JSON.parse(ghText(cur)); } catch (e) { return false; }
+  const have = new Set(SP.list.map(s => s.id));
+  return (Array.isArray(r && r.list) ? r.list : []).some(s => s && s.id && !have.has(s.id) && !SP.known.has(s.id));
+}
+// Gleicher Schutz fürs Journal: journal.json nicht überschreiben, wenn dort Tage stehen, die hier fehlen (Tage werden in der App nie gelöscht)
+function jrForeign(cur) {
+  if (!cur) return false; if (!cur.content) return true;
+  let r; try { r = JSON.parse(ghText(cur)); } catch (e) { return false; }
+  return !!r && typeof r === 'object' && Object.keys(r).some(k => /^\d{4}-\d{2}-\d{2}$/.test(k) && !JR.d.days[k]);
+}
+const ghGuardErr = () => Object.assign(new Error('Schutz'), { guard: true });
+async function putFile(path, text, msg, sha, guard) { // guard(cur) = true → nicht überschreiben (auch nach dem Neuholen bei 422/409)
   try { return (await gh('PUT', 'contents/' + path, { message: msg, content: b64(text), ...(sha ? { sha } : {}) })).content.sha; }
   catch (e) {
-    if (e.status === 422 || e.status === 409) { const cur = await gh('GET', 'contents/' + path); return (await gh('PUT', 'contents/' + path, { message: msg, content: b64(text), ...(cur ? { sha: cur.sha } : {}) })).content.sha; }
+    if (e.status === 422 || e.status === 409) { const cur = await gh('GET', 'contents/' + path); if (guard && guard(cur)) throw ghGuardErr(); return (await gh('PUT', 'contents/' + path, { message: msg, content: b64(text), ...(cur ? { sha: cur.sha } : {}) })).content.sha; }
     throw e;
   }
+}
+// Upload mit Schutz: nur 404 gilt als „Datei fehlt“ (gh liefert dann null); jeder andere Fehler wirft → nichts hochladen, der nächste Sync versucht es erneut
+async function syncGuarded(k, path, text, msg, foreign) {
+  const guard = sync.force[k] ? null : foreign; sync.force[k] = false; // „Trotzdem hochladen“ gilt nur für diesen einen Versuch
+  const cur = await gh('GET', 'contents/' + path);
+  if (guard && guard(cur)) throw ghGuardErr();
+  await putFile(path, text, msg, cur && cur.sha, guard);
+  sync.block[k] = false;
+}
+function syncBlocked(k, e) {
+  if (!e || !e.guard) return; sync.block[k] = true;
+  if (!sync.warned[k]) { sync.warned[k] = true; toast(k === 'supps' ? 'Supplements nicht hochgeladen: In GitHub stehen welche, die hier fehlen. Erst „Supplements aus GitHub zurückholen“.' : 'Journal nicht hochgeladen: In GitHub stehen Tage, die hier fehlen.'); }
 }
 async function syncSession(s) {
   const h = sHash(s), m = sync.map[s.id];
@@ -2831,7 +2859,18 @@ async function syncSession(s) {
   sync.map[s.id] = { h, path, sha }; await kvSet('syncMap', sync.map);
   return true;
 }
-function syncStatus(t) { $('#syStatus').textContent = t; }
+function syncStatus(t) { $('#syStatus').textContent = t; syncBlockDraw(); }
+// Gesperrter Upload bleibt in der Statusanzeige sichtbar, mit „Trotzdem hochladen“
+function syncBlockDraw() {
+  const ks = ['supps', 'journal'].filter(k => sync.block[k]); if (!ks.length) return;
+  const d = document.createElement('span');
+  d.innerHTML = '<br><b>Upload gesperrt:</b> ' + ks.map(k => k === 'supps' ? 'Supplements – in GitHub stehen welche, die hier fehlen. Erst „Supplements aus GitHub zurückholen“.' : 'Journal – in GitHub stehen Tage, die hier fehlen.').join(' ') + '<br><button class="btn ghost" id="syForce" style="margin-top:6px">Trotzdem hochladen</button>';
+  $('#syStatus').appendChild(d);
+  $('#syForce').onclick = () => {
+    if (!confirm('Die GitHub-Kopie wird mit dem Stand dieses Handys ersetzt. Die alte Fassung bleibt im Git-Verlauf des Daten-Repos.\n\nTrotzdem hochladen?')) return;
+    ks.forEach(k => { sync.force[k] = true; }); syncRun(syncPending());
+  };
+}
 function syncInfo() {
   if (!sync.cfg) return syncStatus('Nicht verbunden.');
   const done = state.sessions.filter(s => sync.map[s.id] && sync.map[s.id].h === sHash(s)).length;
@@ -2850,9 +2889,9 @@ async function syncRun(list) {
     try { const cur = await gh('GET', 'contents/profile.json'); await putFile('profile.json', JSON.stringify(state.profile, null, 1), 'Profil', cur && cur.sha); } catch (e) { }
     try { const cj = typeof CUT !== 'undefined' && (CUT.weights.length || Object.keys(CUT.days).length) ? JSON.stringify({ cfg: CUT.cfg, weights: CUT.weights, days: CUT.days }) : null; if (cj && cj !== sync.cutLast) { const cur = await gh('GET', 'contents/cut.json').catch(() => null); await putFile('cut.json', cj, 'Cut: Gewicht & Essen', cur && cur.sha); sync.cutLast = cj; } } catch (e) { }
     try { const fj = typeof FC !== 'undefined' && FC.f ? JSON.stringify(FC.f, null, 1) : null; if (fj && fj !== sync.fightLast) { const cur = await gh('GET', 'contents/fight.json').catch(() => null); await putFile('fight.json', fj, 'Fight Camp', cur && cur.sha); sync.fightLast = fj; } } catch (e) { }
-    try { const sj = typeof SP !== 'undefined' && SP.list.length ? JSON.stringify({ list: SP.list.map(s => ({ ...s, img: s.img && s.img.startsWith('data:') ? null : s.img })), log: SP.log }) : null; if (sj && sj !== sync.suppLast) { const cur = await gh('GET', 'contents/supps.json').catch(() => null); await putFile('supps.json', sj, 'Supplements', cur && cur.sha); sync.suppLast = sj; } } catch (e) { }
+    try { const sj = typeof SP !== 'undefined' && !SP.loadErr && SP.list.length ? JSON.stringify({ list: SP.list.map(s => ({ ...s, img: s.img && s.img.startsWith('data:') ? null : s.img })), log: SP.log }) : null; if (sj && sj !== sync.suppLast) { await syncGuarded('supps', 'supps.json', sj, 'Supplements', spForeign); sync.suppLast = sj; } } catch (e) { syncBlocked('supps', e); }
     try { const bj = typeof BD !== 'undefined' && BD.list.length ? JSON.stringify(BD.list) : null; if (bj && bj !== sync.bodyLast) { const cur = await gh('GET', 'contents/body.json').catch(() => null); await putFile('body.json', bj, 'Körper-Messungen', cur && cur.sha); sync.bodyLast = bj; } } catch (e) { }
-    try { const jj = typeof JR !== 'undefined' && Object.keys(JR.d.days).length ? JSON.stringify(JR.d.days, null, 1) : null; if (jj && jj !== sync.jrLast) { const cur = await gh('GET', 'contents/journal.json').catch(() => null); await putFile('journal.json', jj, 'Abend-Journal', cur && cur.sha); sync.jrLast = jj; } } catch (e) { }
+    try { const jj = typeof JR !== 'undefined' && !JR.loadErr && Object.keys(JR.d.days).length ? JSON.stringify(JR.d.days, null, 1) : null; if (jj && jj !== sync.jrLast) { await syncGuarded('journal', 'journal.json', jj, 'Abend-Journal', jrForeign); sync.jrLast = jj; } } catch (e) { syncBlocked('journal', e); }
     try { if (typeof WH !== 'undefined' && WH.data && WH.data.last && WH.data.last !== sync.whoopLast) { const cur = await gh('GET', 'contents/whoop.json'); await putFile('whoop.json', JSON.stringify(WH.data.days), 'WHOOP-Daten', cur && cur.sha); sync.whoopLast = WH.data.last; } } catch (e) { }
   } finally { sync.busy = false; }
   if (sync.again) { sync.again = false; return syncRun(syncPending()); }
@@ -3905,26 +3944,82 @@ $('#wSave').onclick = async () => { const kg = parseFloat(String($('#wIn').value
 ['#fightSheet', '#wSheet'].forEach(id => $(id).onclick = e => { if (e.target.id === id.slice(1)) $(id).hidden = true; });
 
 // ===================== SUPPLEMENTS: Scannen, Abhaken, Reichweite, Erinnerung =====================
-const SP = { list: [], log: {}, edit: null, isNew: false, times: [], img: null, apkOld: false, snooze: 10 };
+const SP = { list: [], log: {}, edit: null, isNew: false, times: [], img: null, apkOld: false, snooze: 10, loadErr: false, had: false, known: new Set() };
 const PILL = '<svg viewBox="0 0 24 24"><path d="M10.5 20.5l10-10a4.95 4.95 0 0 0-7-7l-10 10a4.95 4.95 0 0 0 7 7z"/><path d="M8.5 8.5l7 7"/></svg>';
 const CHECK = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 const spNum = v => (Math.round(v * 10) / 10).toString().replace('.', ',');
 const spU = (u, v) => u === 'g' || u === 'ml' ? u : v === 1 ? ({ Kapseln: 'Kapsel', Tabletten: 'Tablette', Portionen: 'Portion' }[u] || u) : u;
 const spTimes = s => (s.times && s.times.length ? s.times.slice().sort() : ['']);
 const spTaken = (dk, id, slot) => ((SP.log[dk] || {})[id] || []).some(x => x.s === slot);
-(async () => {
+SP.loaded = (async () => {
   await ready;
-  try { const d = await kvGet('supps'); if (d) { SP.list = d.list || []; SP.log = d.log || {}; } } catch (e) { }
+  // Ladefehler nie still als leere Liste behandeln: dann bleibt Speichern gesperrt (spSave), damit nichts überschrieben wird
+  try { const d = await kvGet('supps'); if (d) { if ((d.list && !Array.isArray(d.list)) || (d.log && typeof d.log !== 'object')) throw new Error('Format'); SP.list = d.list || []; SP.log = d.log || {}; } SP.had = SP.list.length > 0; }
+  catch (e) { SP.loadErr = true; SP.list = []; SP.log = {}; toast('Supplements konnten nicht geladen werden – zum Schutz wird nichts gespeichert. Bitte App neu öffnen.'); }
+  try { (await kvGet('suppKnown') || []).forEach(id => SP.known.add(id)); } catch (e) { }
+  SP.list.forEach(s => SP.known.add(s.id));
   try { if (spFillImgs()) await spSave(); } catch (e) { }
   try { const n = Math.round(Number(await kvGet('spSnooze'))); if (n >= 1 && n <= 120) SP.snooze = n; } catch (e) { }
   renderSupps(); spWheelShow();
+  // Nach Ladefehler nichts mit Android abgleichen: sonst würden die „Genommen“-Meldungen abgeholt und alle Erinnerungen mit der leeren Liste gelöscht
+  if (SP.loadErr) return;
   if (isNative()) spNativeInit(); else window.addEventListener('load', () => { if (isNative()) spNativeInit(); });
 })();
-async function spSave() {
+async function spSave(del) { // del = bewusst gelöscht (seDel): nur dann darf die Liste leer gespeichert werden
+  if (SP.loadErr) { toast('Nicht gespeichert: Supplements konnten nicht geladen werden. Bitte App neu öffnen.'); return false; }
+  if (!SP.list.length && SP.had && !del) { toast('Nicht gespeichert: Die leere Liste hätte deine Supplements überschrieben.'); return false; }
   const ks = Object.keys(SP.log).sort(); if (ks.length > 180) ks.slice(0, ks.length - 180).forEach(k => delete SP.log[k]);
-  await kvSet('supps', { list: SP.list, log: SP.log }); spSchedule();
+  await kvSet('supps', { list: SP.list, log: SP.log }); SP.had = SP.list.length > 0;
+  SP.list.forEach(s => SP.known.add(s.id)); try { await kvSet('suppKnown', [...SP.known]); } catch (e) { }
+  spSchedule();
   if (sync.cfg) { clearTimeout(SP.st); SP.st = setTimeout(() => syncRun(syncPending()), 4000); }
+  return true;
 }
+// Zusammenführen (GitHub/Sicherung → Handy): vorhandene Einträge bleiben (Abgleich über id), fehlende kommen dazu; Log je Tag/Supplement/Uhrzeit, Handy hat Vorrang
+// Nach dem Verlust neu angelegt (neue id)? Dann gilt gleicher Name + Marke (klein, ohne Leerzeichen am Rand) als dasselbe Supplement: lokale Version bleibt, Einnahmen werden ihr zugeordnet
+const spKey = s => String(s.n || '').trim().toLowerCase() + '|' + String(s.brand || '').trim().toLowerCase();
+function spMerge(src, dry) {
+  const sl = (Array.isArray(src && src.list) ? src.list : []).filter(s => s && typeof s === 'object' && s.id);
+  const srcIds = new Set(sl.map(s => s.id)), have = new Set(SP.list.map(s => s.id)), add = [], alias = {};
+  const free = SP.list.filter(s => !srcIds.has(s.id)); // nur lokale Einträge, die in der Quelle nicht schon mit eigener id stehen – je einer pro Treffer
+  sl.forEach(s => {
+    if (have.has(s.id)) return;
+    const k = spKey(s), i = k === '|' ? -1 : free.findIndex(x => spKey(x) === k);
+    if (i >= 0) { alias[s.id] = free[i].id; free.splice(i, 1); return; }
+    have.add(s.id); add.push(s);
+  });
+  const log = src && src.log && typeof src.log === 'object' ? src.log : {}, put = [], days = new Set(), q = {};
+  for (const dk of Object.keys(log)) {
+    const ids = log[dk]; if (!/^\d{4}-\d{2}-\d{2}$/.test(dk) || !ids || typeof ids !== 'object') continue;
+    for (const id of Object.keys(ids)) {
+      if (!Array.isArray(ids[id])) continue;
+      const tid = alias[id] || id, qk = dk + '|' + tid, cur = ((SP.log[dk] || {})[tid] || []).concat(q[qk] || []);
+      const neu = ids[id].filter((x, i, a) => x && typeof x === 'object' && !cur.some(y => y.s === x.s) && a.findIndex(z => z && z.s === x.s) === i);
+      if (neu.length) { put.push([dk, tid, neu]); days.add(dk); q[qk] = (q[qk] || []).concat(neu); }
+    }
+  }
+  const res = { n: add.length, e: put.reduce((a, p) => a + p[2].length, 0), d: days.size, names: add.map(s => String(s.n || 'ohne Namen')), a: Object.keys(alias).length };
+  if (dry) return res;
+  SP.list.push(...add); Object.keys(alias).forEach(id => SP.known.add(id)); // alte ids gelten als bekannt, sonst sperrt spForeign den Upload
+  put.forEach(([dk, id, neu]) => { const d = SP.log[dk] || (SP.log[dk] = {}); d[id] = (d[id] || []).concat(neu); });
+  return res;
+}
+async function spPull() {
+  if (!sync.cfg) { syncStatus('Erst verbinden.'); return; }
+  await SP.loaded;
+  if (SP.loadErr) { syncStatus('Supplements auf dem Handy nicht lesbar – bitte App neu öffnen, dann nochmal versuchen.'); return; }
+  try {
+    syncStatus('Hole Supplements aus GitHub …');
+    const c = await gh('GET', 'contents/supps.json');
+    if (!c) { syncStatus('In GitHub liegt keine supps.json.'); return; }
+    const r = JSON.parse(ghText(c)), p = spMerge(r, true);
+    if (!p.n && !p.e) { if (p.a) { spMerge(r); await spSave(); } syncInfo(); toast('Supplements sind schon vollständig ✓'); return; } // p.a: nur neu angelegte Doppelte – alte ids merken, damit der Upload nicht gesperrt bleibt
+    if (!confirm(`Aus GitHub ergänzen: ${p.n} Supplements und ${p.e} Einnahmen an ${p.d} Tagen?${p.n ? '\nNeu: ' + p.names.slice(0, 20).join(', ') + (p.n > 20 ? ' …' : '') : ''}\nWas auf dem Handy ist, bleibt erhalten.`)){ syncInfo(); return; }
+    spMerge(r); spFillImgs();
+    if (await spSave()) { renderSupps(); syncInfo(); toast(`Zurückgeholt: ${p.n} Supplements, ${p.e} Einnahmen ✓`); }
+  } catch (e) { syncStatus('Zurückholen fehlgeschlagen: ' + (e.status ? 'GitHub ' + e.status : e.message)); }
+}
+$('#spPull').onclick = spPull;
 // Verbrauch pro Tag: aus deinem echten Abhaken der letzten bis zu 14 Tage – solange es das noch nicht gibt, aus dem Plan
 function spRate(s) {
   const plan = (s.dose || 1) * spTimes(s).length, W = Math.min(14, Math.floor((Date.now() - (s.created || Date.now())) / 864e5));
@@ -3965,7 +4060,7 @@ function renderSupps() {
   td.innerHTML = slots.length ? `<h3>Heute <small>${done} von ${slots.length} genommen</small></h3><div class="spprog"><i style="width:${done / slots.length * 100}%"></i></div>` + spSlotsHtml(slots, dk) : '';
   td.querySelectorAll('.chk').forEach(b => b.onclick = () => spToggleMany(b.dataset.id.split(','), b.dataset.t));
   $('#spList').innerHTML = L.length ? L.map(s => `<div class="card"><div class="sp" data-open="${s.id}"><div class="spimg">${spImgHtml(s)}</div><div class="spt"><div class="spn">${esc(s.n)}</div>${s.brand ? `<div class="spb">${esc(s.brand)}</div>` : ''}<div class="spd">${spNum(s.dose || 1)} ${spU(s.unit, s.dose || 1)} · ${s.times && s.times.length ? s.times.slice().sort().join(', ') + ' Uhr' : 'ohne feste Uhrzeit'}</div></div><span class="arr" style="color:var(--mut)">›</span></div>${spStock(s)}</div>`).join('')
-    : '<p class="empty">Noch keine Supplements.<br>Scann den Barcode auf der Packung – Name, Marke und Bild kommen automatisch.</p>';
+    : SP.loadErr ? '<p class="empty">Supplements konnten nicht geladen werden.<br>Zum Schutz wird nichts gespeichert. Bitte App neu öffnen.</p>' : '<p class="empty">Noch keine Supplements.<br>Scann den Barcode auf der Packung – Name, Marke und Bild kommen automatisch.</p>';
   $('#spList').querySelectorAll('[data-open]').forEach(c => c.onclick = () => openSup(SP.list.find(x => x.id === c.dataset.open)));
 }
 const spEntry = (dk, id, slot) => ((SP.log[dk] || {})[id] || []).find(x => x.s === slot);
@@ -3993,7 +4088,7 @@ $('#amtSave').onclick = async () => {
   const d = SP.log[dk] = SP.log[dk] || {}, arr = d[s.id] = d[s.id] || [], e = arr.find(x => x.s === t);
   if (e) { if (s.left != null) s.left = Math.max(0, s.left + (e.a || 0) - a); e.a = a; } // nachträglich geändert: Vorrat korrigieren
   else { arr.push({ s: t, a, t: Date.now() }); if (s.left != null) s.left = Math.max(0, s.left - a); }
-  $('#amtSheet').hidden = true; await spSave(); renderSupps(); toast(`${s.n}: ${spNum(a)} ${spU(s.unit, a)} ✓`);
+  $('#amtSheet').hidden = true; const ok = await spSave(); renderSupps(); if (ok) toast(`${s.n}: ${spNum(a)} ${spU(s.unit, a)} ✓`); // sonst bleibt die Fehlermeldung von spSave stehen
 };
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('.dosebtn'); if (b) spOpenAmt(b.dataset.id, b.dataset.t); const n = e.target.closest && e.target.closest('.srow .sn[data-edit]'); if (n) { const s = SP.list.find(x => x.id === n.dataset.edit); if (s) openSup(s); } }); // Name antippen = Supplement bearbeiten (Uhrzeiten ändern)
 async function spToggleMany(ids, t) { // ein Knopf kann mehrere gleiche Produkte zur selben Uhrzeit abhaken
@@ -4057,11 +4152,12 @@ $('#seSave').onclick = async () => {
   delete s.src;
   if (leftIn !== '' && left >= 0) s.left = left; else if (isNew || s.left == null) s.left = s.pack || null;
   if (isNew) { s.id = 'sp' + Date.now().toString(36); s.created = Date.now(); SP.list.push(s); }
-  await spSave(); $('#supSheet').hidden = true; renderSupps(); toast(isNew ? 'Supplement hinzugefügt' : 'Gespeichert');
+  if (!(await spSave())) { if (isNew) SP.list = SP.list.filter(x => x !== s); return; } // nicht gespeichert: Fenster bleibt offen, Fehlermeldung von spSave bleibt stehen
+  $('#supSheet').hidden = true; renderSupps(); toast(isNew ? 'Supplement hinzugefügt' : 'Gespeichert');
   if (s.rem && s.times.length) spAskNotif();
 };
-$('#seRefill').onclick = async () => { const s = SP.edit; if (!s || !s.pack) return; s.left = (s.left || 0) + s.pack; await spSave(); $('#supSheet').hidden = true; renderSupps(); toast(`Neue Packung: +${spNum(s.pack)} ${spU(s.unit, s.pack)}`); };
-$('#seDel').onclick = async () => { const s = SP.edit; if (!s || !confirm(`„${s.n}“ wirklich löschen?`)) return; SP.list = SP.list.filter(x => x !== s); await spSave(); $('#supSheet').hidden = true; renderSupps(); };
+$('#seRefill').onclick = async () => { const s = SP.edit; if (!s || !s.pack) return; s.left = (s.left || 0) + s.pack; if (!(await spSave())) { s.left -= s.pack; return; } $('#supSheet').hidden = true; renderSupps(); toast(`Neue Packung: +${spNum(s.pack)} ${spU(s.unit, s.pack)}`); };
+$('#seDel').onclick = async () => { const s = SP.edit; if (!s || !confirm(`„${s.n}“ wirklich löschen?`)) return; SP.list = SP.list.filter(x => x !== s); await spSave(true); $('#supSheet').hidden = true; renderSupps(); };
 $('#spManual').onclick = () => openSup({ n: '', brand: '', unit: 'Kapseln', pack: null, dose: 1, times: ['08:00'], rem: true, img: null }, true);
 // ---- Produktkatalog: Supplement per Name suchen, Packung und Einnahme sind schon eingetragen ----
 // Bilder: offizielle Produktbilder der Hersteller (SciTec: scitecshop.de, ESN: esn.com). Angaben aus Händlerseiten (Stand 23.11.2026), nicht vom Hersteller selbst – deshalb steht im Formular „bitte mit der Packung prüfen“.
@@ -4269,9 +4365,9 @@ const spWheelEl = () => $('#spWheel');
 function spWheelMark(n) { const w = spWheelEl(); if (!w) return; const o = w.querySelector('.on'); if (o) o.classList.remove('on'); const r = w.children[n - 1]; if (r) r.classList.add('on'); }
 function spWheelShow() { const w = spWheelEl(); if (!w || $('#view-profile').hidden) return; if (!w.children.length) { w.innerHTML = Array.from({ length: 120 }, (_, i) => '<div data-n="' + (i + 1) + '">' + (i + 1) + '</div>').join(''); w.addEventListener('click', e => { const d = e.target.closest('[data-n]'); if (d) w.scrollTo({ top: (d.dataset.n - 1) * 40, behavior: 'smooth' }); }); w.addEventListener('scroll', () => { const n = Math.min(120, Math.max(1, Math.round(w.scrollTop / 40) + 1)); spWheelMark(n); clearTimeout(SP.wt); SP.wt = setTimeout(() => spWheelSet(n), 200); }, { passive: true }); } w.style.scrollSnapType = 'none'; w.scrollTop = (SP.snooze - 1) * 40; spWheelMark(SP.snooze); requestAnimationFrame(() => { w.style.scrollSnapType = ''; }); }
 async function spWheelSet(n) { if (n === SP.snooze) return; SP.snooze = n; try { await kvSet('spSnooze', n); } catch (e) { } spSchedule(); }
-async function spSchedule() { const P = HN(); if (!P || !isNative() || SP.apkOld) return; try { await P.suppSchedule({ items: spSlots(), snooze: SP.snooze }); } catch (e) { SP.apkOld = true; } }
+async function spSchedule() { const P = HN(); if (!P || !isNative() || SP.apkOld || SP.loadErr) return; try { await P.suppSchedule({ items: spSlots(), snooze: SP.snooze }); } catch (e) { SP.apkOld = true; } }
 async function spPullTaken() { // in der Benachrichtigung auf „Genommen“ getippt
-  const P = HN(); if (!P || !isNative() || SP.apkOld) return;
+  const P = HN(); if (!P || !isNative() || SP.apkOld || SP.loadErr) return;
   try {
     const r = await P.suppTaken(), L = (r && r.list) || []; if (!L.length) return;
     for (const x of L) for (const id of String(x.ids || '').split(',')) {
@@ -4282,7 +4378,7 @@ async function spPullTaken() { // in der Benachrichtigung auf „Genommen“ get
     await spSave(); if (state.view === 'supps') renderSupps();
   } catch (e) { SP.apkOld = true; }
 }
-function spNativeInit() { spPullTaken().then(spSchedule); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') spPullTaken(); }); }
+function spNativeInit() { if (SP.loadErr) return; spPullTaken().then(spSchedule); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') spPullTaken(); }); }
 async function spAskNotif() { const P = HN(); if (!P || !isNative() || SP.apkOld) return; try { await P.notifPerm(); } catch (e) { } }
 { const _oau = window.onAppUrl; window.onAppUrl = url => { if (url && url.startsWith('trainingsapp://supp')) { goMain('supps'); return; } return _oau && _oau(url); }; }
 
@@ -4877,9 +4973,23 @@ function renderStWarn() {
 
 // ===================== ABEND-JOURNAL: Essenszeit, Stress, Koffein → Einfluss auf die Erholung =====================
 const JR_REM = () => ({ on: false, t: '21:00', mOn: false, mt: '08:00' });
-const JR = { d: { days: {}, rem: JR_REM() }, e: null, k: null };
+const JR = { d: { days: {}, rem: JR_REM() }, e: null, k: null, loadErr: false, had: false };
 const STRESS = [['1', 'Ganz ruhig'], ['2', 'Entspannt'], ['3', 'Normal'], ['4', 'Gestresst'], ['5', 'Sehr']];
-(async () => { await ready; try { const j = await kvGet('journal'); if (j) JR.d = { days: j.days || {}, rem: { ...JR_REM(), ...(j.rem || {}) }, custom: j.custom || [], hidden: j.hidden || [] }; } catch (e) { } renderJournal(); if (JR.d.rem.on || JR.d.rem.mOn) jrSchedule(false); })();
+JR.loaded = (async () => { await ready; try { const j = await kvGet('journal'); if (j) { if (j.days && typeof j.days !== 'object') throw new Error('Format'); JR.d = { days: j.days || {}, rem: { ...JR_REM(), ...(j.rem || {}) }, custom: j.custom || [], hidden: j.hidden || [] }; } JR.had = Object.keys(JR.d.days).length > 0; } catch (e) { JR.loadErr = true; toast('Journal konnte nicht geladen werden – zum Schutz wird nichts gespeichert. Bitte App neu öffnen.'); } renderJournal(); if (JR.d.rem.on || JR.d.rem.mOn) jrSchedule(false); })();
+// Schutz wie bei den Supplements: nach Ladefehler nichts speichern, leere Tage nie über volle
+function jrOk() {
+  if (JR.loadErr) { toast('Nicht gespeichert: Journal konnte nicht geladen werden. Bitte App neu öffnen.'); return false; }
+  if (JR.had && !Object.keys(JR.d.days).length) { toast('Nicht gespeichert: Das leere Journal hätte deine Einträge überschrieben.'); return false; }
+  return true;
+}
+// Zusammenführen aus einer Sicherung: vorhandene Tage bleiben, fehlende kommen dazu; ist das Journal hier noch leer, auch Erinnerungen und ausgeblendete Kategorien
+function jrMerge(src) {
+  const days = src && src.days && typeof src.days === 'object' ? src.days : {}, fresh = !Object.keys(JR.d.days).length; let n = 0;
+  for (const k of Object.keys(days)) if (/^\d{4}-\d{2}-\d{2}$/.test(k) && days[k] && typeof days[k] === 'object' && !JR.d.days[k]) { JR.d.days[k] = days[k]; n++; }
+  if (Array.isArray(src.custom)) JR.d.custom = [...new Set([...(JR.d.custom || []), ...src.custom.filter(x => typeof x === 'string')])];
+  if (fresh && n) { if (src.rem && typeof src.rem === 'object') JR.d.rem = { ...JR_REM(), ...src.rem }; if (Array.isArray(src.hidden)) JR.d.hidden = src.hidden.slice(); }
+  return n;
+}
 function jrDayKey() { const d = new Date(); if (d.getHours() < 5) d.setDate(d.getDate() - 1); return dayKey(d); } // nach Mitternacht zählt noch der Abend davor
 function jrYKey() { const d = new Date(jrDayKey() + 'T12:00'); d.setDate(d.getDate() - 1); return dayKey(d); }
 const jrPlus1 = k => { const d = new Date(k + 'T12:00'); d.setDate(d.getDate() + 1); return dayKey(d); };
@@ -4931,7 +5041,7 @@ function jrSuppTags() { // erst deine eigenen Supplements, dann die üblichen (o
 const jrHid = () => JR.d.hidden || [];
 function jrGroupsAll() { return [['Dein Tag', JR_DAY], ['Supplements', jrSuppTags()], ['Sonstiges', [...JR_MISC, ...(JR.d.custom || []).filter(c => !JR_MISC.includes(c))]]]; }
 function jrGroups() { return jrGroupsAll().map(([g, l]) => [g, l.filter(t => !jrHid().includes(t))]); }
-const jrPersist = async () => { try { await kvSet('journal', JR.d); } catch (e) { } };
+const jrPersist = async () => { if (!jrOk()) return false; try { await kvSet('journal', JR.d); JR.had = Object.keys(JR.d.days).length > 0; return true; } catch (e) { return false; } };
 function jrAutoTags(k) { // was die App schon weiß: Training an dem Tag, abgehakte Supplements
   const t = [];
   if (state.sessions.some(s => dayKey(s.date) === k)) t.push('Training');
@@ -4997,10 +5107,11 @@ $('#jrCancel').onclick = () => { $('#jrSheet').hidden = true; };
 $('#jrSheet').onclick = e => { if (e.target.id === 'jrSheet') $('#jrSheet').hidden = true; };
 $('#jrSave').onclick = async () => {
   const e = JR.e; if (!e.stress) { toast('Bitte noch den Stress antippen (1–5).'); return; }
+  if (JR.loadErr) { jrOk(); return; }
   const k = JR.k || jrDayKey(), caf = e.caf;
   JR.d.days[k] = { meal: $('#jrMeal').value || null, stress: e.stress, caf, cafLast: caf ? $('#jrCafLast').value || null : null, tags: e.tags.slice(), note: $('#jrNote').value.trim() || undefined };
   const remBefore = JSON.stringify(JR.d.rem); JR.d.rem = { on: $('#jrRemOn').checked, t: $('#jrRemT').value || '21:00', mOn: $('#jrRemMOn').checked, mt: $('#jrRemMT').value || '08:00' };
-  try { await kvSet('journal', JR.d); } catch (x) { }
+  try { await kvSet('journal', JR.d); JR.had = true; } catch (x) { }
   JR.edit = false; $('#jrSheet').hidden = true; renderJournal(); toast('Journal gespeichert ✓');
   const changed = JSON.stringify(JR.d.rem) !== remBefore;
   if (changed || JR.d.rem.on || JR.d.rem.mOn) jrSchedule(changed); // auch die „schon eingetragen“-Tage an Android melden
@@ -5222,12 +5333,13 @@ if (!isNative()) { // Browser / installierte Web-App: Zurück-Geste über den Ve
 
 // ===================== Sicherung =====================
 $('#bkExport').onclick = async () => {
-  await ready;
-  const data = { app: 'trainings-app', version: 1, exported: new Date().toISOString(), profile: state.profile, sessions: state.sessions.map(clean) };
+  await ready; await SP.loaded; await JR.loaded;
+  // supps/journal nur, wenn sie sauber geladen wurden – sonst fehlt das Feld und ein späteres Laden lässt die Daten dort unberührt
+  const data = { app: 'trainings-app', version: 1, exported: new Date().toISOString(), profile: state.profile, sessions: state.sessions.map(clean), ...(SP.loadErr ? {} : { supps: { list: SP.list, log: SP.log } }), ...(JR.loadErr ? {} : { journal: JR.d }) };
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `trainings-sicherung-${new Date().toISOString().slice(0, 10)}.json`;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  toast(`${state.sessions.length} Trainings gesichert`);
+  toast(`${state.sessions.length} Trainings, ${data.supps ? data.supps.list.length : 0} Supplements gesichert`);
 };
 $('#bkImportBtn').onclick = () => $('#bkFile').click();
 $('#bkFile').onchange = async e => {
@@ -5240,7 +5352,19 @@ $('#bkFile').onchange = async e => {
     if (d.profile) { state.profile = { ...DEFAULT_PROFILE, ...d.profile }; await store.saveProfile(state.profile); fillProfileForm(); }
     state.sessions = (await store.loadSessions()).map(withHr).sort((a, b) => b.date.localeCompare(a.date));
     await autoProfile(null, true); renderHistory(); $('#storeInfo').textContent = `Gespeichert auf diesem Handy · ${state.sessions.length} Trainings.`;
-    toast(`${n} Trainings geladen`);
+    // Supplements und Journal (nur neuere Sicherungen): zusammenführen, Handy hat Vorrang; fehlt das Feld, bleibt alles wie es ist
+    let ex = '';
+    if (d.supps && typeof d.supps === 'object') {
+      await SP.loaded;
+      if (SP.loadErr) ex += ' · Supplements übersprungen (hier nicht lesbar)';
+      else { const p = spMerge(d.supps); if (p.n || p.e || p.a) { spFillImgs(); if (await spSave()) ex += ` · ${p.n} Supplements`; } renderSupps(); }
+    }
+    if (d.journal && typeof d.journal === 'object' && d.journal.days && typeof d.journal.days === 'object') {
+      await JR.loaded;
+      if (JR.loadErr) ex += ' · Journal übersprungen (hier nicht lesbar)';
+      else { const vor = JSON.stringify(JR.d), j = jrMerge(d.journal); if (JSON.stringify(JR.d) !== vor && await jrPersist()) { if (j) ex += ` · ${j} Journal-Tage`; /* auch nur eigene Kategorien speichern */ if (JR.d.rem.on || JR.d.rem.mOn) jrSchedule(false); } renderJournal(); }
+    }
+    toast(`${n} Trainings geladen${ex}`);
   } catch (err) { toast(err.message || 'Sicherung konnte nicht gelesen werden.'); }
 };
 
@@ -5269,7 +5393,7 @@ try {
 } catch (e) { }
 
 // ===================== App-Update (Service Worker) =====================
-const APP_VERSION = '2026.12.07-0704';
+const APP_VERSION = '2026.12.16-0823';
 $('#appVer').textContent = 'App-Version ' + APP_VERSION;
 if ('serviceWorker' in navigator) {
   let reloaded = false;
