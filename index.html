@@ -4192,7 +4192,7 @@ $('#seRefill').onclick = async () => { const s = SP.edit; if (!s || !s.pack) ret
 $('#seDel').onclick = async () => { const s = SP.edit; if (!s || !confirm(`„${s.n}“ wirklich löschen?`)) return; SP.list = SP.list.filter(x => x !== s); await spSave(true); $('#supSheet').hidden = true; renderSupps(); };
 $('#spManual').onclick = () => openSup({ n: '', brand: '', unit: 'Kapseln', pack: null, dose: 1, times: ['08:00'], rem: true, img: null }, true);
 // ---- Produktkatalog: Supplement per Name suchen, Packung und Einnahme sind schon eingetragen ----
-// Bilder: offizielle Produktbilder der Hersteller (SciTec: scitecshop.de, ESN: esn.com). Angaben aus Händlerseiten (Stand 23.11.2026), nicht vom Hersteller selbst – deshalb steht im Formular „bitte mit der Packung prüfen“.
+// Bilder: offizielle Produktbilder der Hersteller (SciTec: scitecshop.de, ESN: esn.com; L-Tyrosin-Bild: vitalstoffversand.com). Angaben aus Händlerseiten (Stand 23.11.2026), nicht vom Hersteller selbst – deshalb steht im Formular „bitte mit der Packung prüfen“.
 const IMG = 'https://images.openfoodfacts.org/images/products/';
 const SP_CAT = [
   { n: 'Omega-3', b: 'SciTec Nutrition', unit: 'Kapseln', pack: 100, dose: 1, times: ['08:00', '18:00'], note: '2× täglich 1 Weichkapsel (2000 mg Fischöl)', q: 'omega fischöl', img: 'https://scitecshop.de/images/product_images/4798_2108edf3b7c6.webp' },
@@ -4207,7 +4207,7 @@ const SP_CAT = [
   { n: 'Beta-Alanin 800 mg', b: 'SciTec Nutrition', unit: 'Kapseln', pack: 150, dose: 5, times: ['17:30'], note: '5 Kapseln täglich, z. B. 2 morgens + 3 vor dem Training', q: 'beta alanin beta-alanine', img: 'https://scitecshop.de/images/product_images/6619_e9625d749db7.webp' },
   { n: 'Vitamin Stack (120 Kapseln)', b: 'ESN', unit: 'Kapseln', pack: 120, dose: 1, times: ['08:00'], note: '1 Kapsel täglich mit reichlich Wasser oder Saft', q: 'vitamin stack multivitamin vitamine komplex', img: 'https://cdn.shopify.com/s/files/1/0845/1358/7515/files/VitaminStack_120Caps_2024x2024_shop-CJ4KvV-b_1265dc88-b931-4424-a006-fcac6ab20143.jpg?v=1793203137' },
   { n: 'Vitamin Stack (60 Kapseln)', b: 'ESN', unit: 'Kapseln', pack: 60, dose: 1, times: ['08:00'], note: '1 Kapsel täglich mit reichlich Wasser oder Saft', q: 'vitamin stack multivitamin vitamine komplex', img: 'https://cdn.shopify.com/s/files/1/0845/1358/7515/files/VitaminStack_120Caps_2024x2024_shop-CJ4KvV-b_1265dc88-b931-4424-a006-fcac6ab20143.jpg?v=1793203137' },
-  { n: 'L-Tyrosin', b: 'GEN (German Elite Nutrition)', unit: 'Kapseln', pack: null, dose: null, times: ['08:00'], note: '', q: 'tyrosin l-tyrosin tyrosine gen german elite', chk: 'Keine verlässlichen Angaben gefunden – bitte von der Packung eintragen' }
+  { n: 'L-Tyrosin', b: 'GEN (German Elite Nutrition)', unit: 'Kapseln', pack: null, dose: null, times: ['08:00'], note: '', q: 'tyrosin l-tyrosin tyrosine gen german elite', img: 'https://vitalstoffversand.com/wp-content/uploads/2025/11/gen-026_1-600x600.webp', chk: 'Keine verlässlichen Angaben gefunden – bitte von der Packung eintragen' }
 ];
 const catNorm = t => String(t || '').toLowerCase().replace(/ä/g, 'a').replace(/ö/g, 'o').replace(/ü/g, 'u').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, ' ').trim();
 function spCatFind(q) {
@@ -5469,7 +5469,7 @@ try {
 } catch (e) { }
 
 // ===================== App-Update (Service Worker) =====================
-const APP_VERSION = '2026.12.16-0906';
+const APP_VERSION = '2026.12.16-0918';
 $('#appVer').textContent = 'App-Version ' + APP_VERSION;
 if ('serviceWorker' in navigator) {
   let reloaded = false;
