@@ -2833,7 +2833,7 @@ function spForeign(cur) {
 function jrForeign(cur) {
   if (!cur) return false; if (!cur.content) return true;
   let r; try { r = JSON.parse(ghText(cur)); } catch (e) { return false; }
-  return !!r && typeof r === 'object' && Object.keys(r).some(k => /^\d{4}-\d{2}-\d{2}$/.test(k) && !JR.d.days[k]);
+  return !!r && typeof r === 'object' && Object.keys(r).some(k => /^\d{4}-\d{2}-\d{2}$/.test(k) && (!JR.d.days[k] || (r[k] && r[k].stress && !JR.d.days[k].stress))); // auch: dort ausgefüllter Tag, hier nur automatisch angelegt
 }
 const ghGuardErr = () => Object.assign(new Error('Schutz'), { guard: true });
 async function putFile(path, text, msg, sha, guard) { // guard(cur) = true → nicht überschreiben (auch nach dem Neuholen bei 422/409)
@@ -2905,9 +2905,9 @@ async function syncRun(list) {
 function syncPending() { return state.sessions.filter(s => !sync.map[s.id] || sync.map[s.id].h !== sHash(s)); }
 // Nach jedem Speichern/Löschen automatisch
 const _save = store.saveSession.bind(store), _del = store.deleteSession.bind(store);
-store.saveSession = async x => { await _save(x); if (sync.cfg) setTimeout(() => syncRun(syncPending()), 1500); };
+store.saveSession = async x => { await _save(x); try { jrAutoSync(dayKey(x.date)); } catch (e) { } if (sync.cfg) setTimeout(() => syncRun(syncPending()), 1500); };
 store.deleteSession = async id => {
-  await _del(id); const m = sync.map[id];
+  const s0 = state.sessions.find(x => x.id === id); await _del(id); try { if (s0) jrAutoSync(dayKey(s0.date)); } catch (e) { } const m = sync.map[id];
   if (sync.cfg && m) { try { await gh('DELETE', 'contents/' + m.path, { message: 'Gelöscht', sha: m.sha }); delete sync.map[id]; await kvSet('syncMap', sync.map); } catch (e) { } }
 };
 $('#sySave').onclick = async () => {
@@ -3466,7 +3466,7 @@ function renderAnalyse() {
     $('#anaCmpBtn').disabled = ana.sel.length !== 2;
   });
   $('#anaCmpBtn').onclick = () => renderCompare();
-  const anaOut = async ids => { for (const id of ids) { const s = state.sessions.find(x => x.id === id); if (s) { delete s.anaCat; await store.saveSession(s); } } ana.sel = ana.sel.filter(x => !ids.includes(x)); renderAnalyse(); };
+  const anaOut = async ids => { const dks = []; await jrNoAuto(async () => { for (const id of ids) { const s = state.sessions.find(x => x.id === id); if (s) { delete s.anaCat; await store.saveSession(s); dks.push(dayKey(s.date)); } } }); jrRefresh(dks); ana.sel = ana.sel.filter(x => !ids.includes(x)); renderAnalyse(); };
   $('#anaBody').querySelectorAll('.arm').forEach(b => b.onclick = async e => { e.preventDefault(); e.stopPropagation(); await anaOut([b.dataset.id]); toast('Aus der Analyse genommen'); });
   $('#anaClear').onclick = async () => { if (!confirm(`Alle ${list.length} Einheiten aus „${ana.cat}“ aus der Analyse nehmen?\n(Die Trainings bleiben im Verlauf.)`)) return; await anaOut(list.map(s => s.id)); toast('Kategorie geleert ✓'); };
   $('#anaCoreBtn').onclick = () => { (ana.fullCat = ana.fullCat || {})[ana.cat] = false; renderAnalyse(); if (ana.sel.length === 2) renderCompare(); };
@@ -3630,7 +3630,7 @@ $('#pastCat').onchange = async () => {
 $('#pastAdd').onclick = async () => {
   if (!past.sel.size) { toast('Erst Trainings anhaken.'); return; }
   const c = $('#pastCat').value; if (c === '__new') return;
-  for (const id of past.sel) { const s = state.sessions.find(x => x.id === id); if (!s) continue; if (c === '__none') delete s.anaCat; else s.anaCat = c; await store.saveSession(s); }
+  const dks = []; await jrNoAuto(async () => { for (const id of past.sel) { const s = state.sessions.find(x => x.id === id); if (!s) continue; if (c === '__none') delete s.anaCat; else s.anaCat = c; await store.saveSession(s); dks.push(dayKey(s.date)); } }); jrRefresh(dks); // Journal: nur vorhandene Tage (Art) nachführen, keine neuen anlegen
   toast(c === '__none' ? `${past.sel.size} aus der Analyse entfernt` : `${past.sel.size} Trainings zu „${c}“ hinzugefügt ✓`);
   $('#pastSheet').hidden = true; if (c !== '__none') ana.cat = c; renderAnalyse();
 };
@@ -4116,6 +4116,7 @@ $('#amtSave').onclick = async () => {
   else { arr.push({ s: t, a, t: Date.now() }); if (s.left != null) s.left = Math.max(0, s.left - a); }
   $('#amtSheet').hidden = true; const ok = await spSave();
   if (!ok) { s.left = oldLeft; if (e) e.a = oldA; else { const i = arr.indexOf(arr.find(x => x.s === t)); if (i >= 0) arr.splice(i, 1); if (!arr.length) delete d[s.id]; if (!Object.keys(d).length) delete SP.log[dk]; } } // nicht gespeichert: Änderung im Speicher zurücknehmen
+  if (ok) try { jrAutoSync(dk); } catch (e) { }
   renderSupps(); if (ok) toast(`${s.n}: ${spNum(a)} ${spU(s.unit, a)} ✓`); // sonst bleibt die Fehlermeldung von spSave stehen
 };
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('.dosebtn'); if (b) spOpenAmt(b.dataset.id, b.dataset.t, b.dataset.dk); const n = e.target.closest && e.target.closest('.srow .sn[data-edit]'); if (n) { const s = SP.list.find(x => x.id === n.dataset.edit); if (s) openSup(s); } }); // Name antippen = Supplement bearbeiten (Uhrzeiten ändern)
@@ -4128,7 +4129,9 @@ async function spToggle(id, slot, dk) {
   dk = dk || dayKey(new Date()); const d = SP.log[dk] = SP.log[dk] || {}, arr = d[id] = d[id] || [], i = arr.findIndex(x => x.s === slot), oldLeft = s.left, old = i >= 0 ? arr[i] : null;
   if (i >= 0) { if (s.left != null) s.left += arr[i].a || 0; arr.splice(i, 1); }
   else { const a = s.dose || 1; arr.push({ s: slot, a, t: Date.now() }); if (s.left != null) s.left = Math.max(0, s.left - a); }
-  if (!(await spSave())) { s.left = oldLeft; if (old) arr.splice(i, 0, old); else arr.pop(); if (!arr.length) delete d[id]; if (!Object.keys(d).length) delete SP.log[dk]; } // nicht gespeichert: im Speicher zurücknehmen (leere Reste entfernen)
+  const ok2 = await spSave();
+  if (!ok2) { s.left = oldLeft; if (old) arr.splice(i, 0, old); else arr.pop(); if (!arr.length) delete d[id]; if (!Object.keys(d).length) delete SP.log[dk]; } // nicht gespeichert: im Speicher zurücknehmen (leere Reste entfernen)
+  if (ok2) try { jrAutoSync(dk); } catch (e) { }
   renderSupps();
 }
 // Kleine Karte im Überblick: heute abhaken, ohne in den Tab zu wechseln
@@ -5002,7 +5005,7 @@ function renderStWarn() {
 
 // ===================== ABEND-JOURNAL: Essenszeit, Stress, Koffein → Einfluss auf die Erholung =====================
 const JR_REM = () => ({ on: false, t: '21:00', mOn: false, mt: '08:00' });
-const JR = { d: { days: {}, rem: JR_REM() }, e: null, k: null, loadErr: false, had: false };
+const JR = { d: { days: {}, rem: JR_REM() }, e: null, k: null, loadErr: false, had: false, pend: new Set() };
 const STRESS = [['1', 'Ganz ruhig'], ['2', 'Entspannt'], ['3', 'Normal'], ['4', 'Gestresst'], ['5', 'Sehr']];
 JR.loaded = (async () => { await ready; try { const j = await kvGet('journal'); if (j) { if (j.days && typeof j.days !== 'object') throw new Error('Format'); JR.d = { days: j.days || {}, rem: { ...JR_REM(), ...(j.rem || {}) }, custom: j.custom || [], hidden: j.hidden || [] }; } JR.had = Object.keys(JR.d.days).length > 0; } catch (e) { JR.loadErr = true; toast('Journal konnte nicht geladen werden – zum Schutz wird nichts gespeichert. Bitte App neu öffnen.'); } renderJournal(); if (JR.d.rem.on || JR.d.rem.mOn) jrSchedule(false); })();
 // Schutz wie bei den Supplements: nach Ladefehler nichts speichern, leere Tage nie über volle
@@ -5011,10 +5014,11 @@ function jrOk() {
   if (JR.had && !Object.keys(JR.d.days).length) { toast('Nicht gespeichert: Das leere Journal hätte deine Einträge überschrieben.'); return false; }
   return true;
 }
+const jrFilled = e => !!(e && e.stress); // ausgefüllt = Stress eingetragen; rein automatisch angelegte Tage (nur Training/Supplements) zählen nicht
 // Zusammenführen aus einer Sicherung: vorhandene Tage bleiben, fehlende kommen dazu; ist das Journal hier noch leer, auch Erinnerungen und ausgeblendete Kategorien
 function jrMerge(src) {
-  const days = src && src.days && typeof src.days === 'object' ? src.days : {}, fresh = !Object.keys(JR.d.days).length; let n = 0;
-  for (const k of Object.keys(days)) if (/^\d{4}-\d{2}-\d{2}$/.test(k) && days[k] && typeof days[k] === 'object' && !JR.d.days[k]) { JR.d.days[k] = days[k]; n++; }
+  const days = src && src.days && typeof src.days === 'object' ? src.days : {}, fresh = !Object.values(JR.d.days).some(jrFilled); let n = 0; // „noch leer“ = kein ausgefüllter Tag (automatisch angelegte Hüllen zählen nicht)
+  for (const k of Object.keys(days)) if (/^\d{4}-\d{2}-\d{2}$/.test(k) && days[k] && typeof days[k] === 'object' && (!JR.d.days[k] || (!jrFilled(JR.d.days[k]) && jrFilled(days[k])))) { JR.d.days[k] = days[k]; n++; }
   if (Array.isArray(src.custom)) JR.d.custom = [...new Set([...(JR.d.custom || []), ...src.custom.filter(x => typeof x === 'string')])];
   if (fresh && n) { if (src.rem && typeof src.rem === 'object') JR.d.rem = { ...JR_REM(), ...src.rem }; if (Array.isArray(src.hidden)) JR.d.hidden = src.hidden.slice(); }
   return n;
@@ -5024,7 +5028,7 @@ function jrYKey() { const d = new Date(jrDayKey() + 'T12:00'); d.setDate(d.getDa
 const jrPlus1 = k => { const d = new Date(k + 'T12:00'); d.setDate(d.getDate() + 1); return dayKey(d); };
 function jrNextRec(k) { const n = new Date(k + 'T12:00'); n.setDate(n.getDate() + 1); const w = WH.data.days[dayKey(n)]; return w && w.recovery != null ? w.recovery : null; }
 function jrInsights() {
-  const rows = Object.entries(JR.d.days).map(([k, e]) => ({ e, r: jrNextRec(k) })).filter(x => x.r != null), out = [];
+  const rows = Object.entries(JR.d.days).filter(([, e]) => jrFilled(e)).map(([k, e]) => ({ e, r: jrNextRec(k) })).filter(x => x.r != null), out = [];
   const cmp = (test, yes, no) => {
     const a = rows.filter(x => test(x.e) === true), b = rows.filter(x => test(x.e) === false); if (a.length < 2 || b.length < 2) return;
     const m = l => Math.round(l.reduce((s, x) => s + x.r, 0) / l.length); out.push({ yes, no, a: m(a), b: m(b), na: a.length, nb: b.length });
@@ -5042,12 +5046,12 @@ function jrInsights() {
   return { n: rows.length, out, tagOut };
 }
 function renderJournal() {
-  const c = $('#jrCard'), k = jrDayKey(), e = JR.d.days[k], h0 = new Date().getHours(), evening = h0 >= 18 || h0 < 5, n = Object.keys(JR.d.days).length;
+  const c = $('#jrCard'), k = jrDayKey(), e0 = JR.d.days[k], e = jrFilled(e0) ? e0 : null, h0 = new Date().getHours(), evening = h0 >= 18 || h0 < 5, n = Object.values(JR.d.days).filter(jrFilled).length;
   let h = `<h3>Abend-Journal <small>${n ? n + (n === 1 ? ' Eintrag' : ' Einträge') : 'Essen · Stress · Koffein'}</small></h3>`;
-  const yOpen = n > 0 && !JR.d.days[jrYKey()];
+  const yOpen = n > 0 && !jrFilled(JR.d.days[jrYKey()]);
   if (yOpen) h += `<div class="jrdone" style="margin-bottom:10px"><span style="color:var(--warn)">Gestern noch offen</span><b>Kurz nachtragen, solange du es noch weißt.</b></div><button class="btn${evening && !e ? ' ghost' : ''}" id="jrOpenY" style="margin-bottom:12px">Gestern nachtragen</button>`;
-  if (e) h += `<div class="jrdone"><span>Heute eingetragen ✓</span><b>Essen ${e.meal || '–'} · Stress ${e.stress || '–'}/5 · Koffein ${e.caf ? e.caf + '×' + (e.cafLast ? ' bis ' + e.cafLast : '') : 'keins'}</b>${e.tags && e.tags.length ? `<div class="jrtags">${e.tags.map(esc).join(' · ')}</div>` : ''}</div><button class="link" id="jrOpen" style="margin-top:6px">ändern</button>`;
-  else h += `<p class="hint" style="margin-top:0">${evening ? 'Drei kurze Fragen zu heute – dauert 20 Sekunden.' : 'Heute Abend: drei kurze Fragen zu Essenszeit, Stress und Koffein.'}</p><button class="btn${evening && !yOpen ? '' : ' ghost'}" id="jrOpen">${evening ? 'Heute eintragen' : 'Schon jetzt eintragen'}</button>`;
+  if (e) h += `<div class="jrdone"><span>Heute eingetragen ✓</span><b>Essen ${e.meal || '–'} · Stress ${e.stress || '–'}/5 · Koffein ${e.caf ? e.caf + '×' + (e.cafLast ? ' bis ' + e.cafLast : '') : 'keins'}</b>${e.tags && e.tags.length ? `<div class="jrtags">${e.tags.map(t => esc(jrLbl(e, t))).join(' · ')}</div>` : ''}</div><button class="link" id="jrOpen" style="margin-top:6px">ändern</button>`;
+  else h += `${e0 && e0.tags && e0.tags.length ? `<div class="jrdone" style="margin-bottom:10px"><span>Schon erkannt</span><div class="jrtags">${e0.tags.map(t => esc(jrLbl(e0, t))).join(' · ')}</div></div>` : ''}<p class="hint" style="margin-top:0">${evening ? 'Drei kurze Fragen zu heute – dauert 20 Sekunden.' : 'Heute Abend: drei kurze Fragen zu Essenszeit, Stress und Koffein.'}</p><button class="btn${evening && !yOpen ? '' : ' ghost'}" id="jrOpen">${evening ? 'Heute eintragen' : 'Schon jetzt eintragen'}</button>`;
   const I = jrInsights();
   const row = x => { const d = x.a - x.b; return `<div class="jrrow"><span>${esc(x.yes)}<small>vs. ${x.no} · ${x.na}× / ${x.nb}×</small></span><b style="color:${d <= -4 ? 'var(--bad)' : d >= 4 ? 'var(--good)' : 'var(--txt)'}">${d > 0 ? '+' : ''}${d} %<small>${x.a} % statt ${x.b} %</small></b></div>`; };
   if (I.out.length || I.tagOut.length) h += `<h3 style="margin-top:18px">Einfluss auf deine Erholung <small>WHOOP am Morgen danach</small></h3>` + I.out.map(row).join('')
@@ -5077,6 +5081,42 @@ function jrAutoTags(k) { // was die App schon weiß: Training an dem Tag, abgeha
   if (typeof SP !== 'undefined') SP.list.forEach(s => { if (((SP.log[k] || {})[s.id] || []).length && s.n) t.push(s.n); });
   return t;
 }
+// ---- Automatik: Training (mit Art) und Supplements ins Journal, ohne dass du es öffnen musst ----
+// Tag-Felder: auto = von der App gesetzte Tags (noch nicht von dir angefasst), off = von dir abgewählte App-Tags, trainArt = Arten der Einheiten
+const jrArt = s => { const t = s.type || '', c = s.anaCat; return t ? (c && c !== t ? `${t} (${c})` : t) : (c || ''); };
+const jrLbl = (e, t) => t === 'Training' && e && e.trainArt && e.trainArt.length ? 'Training · ' + e.trainArt.join(', ') : t;
+function jrCalc(k) {
+  const art = []; state.sessions.filter(s => dayKey(s.date) === k).sort((a, b) => a.date.localeCompare(b.date)).forEach(s => { const a = jrArt(s); if (a && !art.includes(a)) art.push(a); });
+  return { tags: jrAutoTags(k), art };
+}
+function jrApply(o, k) { // gibt den Tag mit aktuellen Auto-Tags zurück (o bleibt unverändert); alte, selbst ausgefüllte Tage ohne Feld auto lässt die Automatik in Ruhe
+  if (o && o.stress && o.auto === undefined) return o;
+  const c = jrCalc(k), e = { ...(o || {}) };
+  e.tags = (e.tags || []).slice(); e.off = (e.off || []).filter(t => c.tags.includes(t));
+  e.auto = (e.auto || []).filter(t => e.tags.includes(t) && (c.tags.includes(t) || (e.tags = e.tags.filter(x => x !== t), false)));
+  c.tags.forEach(t => { if (e.off.includes(t) || e.tags.includes(t) || (t === 'Training' && e.tags.includes('Ruhetag'))) return; e.tags.push(t); e.auto.push(t); });
+  if (c.art.length) e.trainArt = c.art; else delete e.trainArt;
+  return e;
+}
+const jrAge = k => Math.round((new Date(jrDayKey() + 'T12:00') - new Date(k + 'T12:00')) / 864e5); // wie viele Tage k zurückliegt
+function jrRefresh(ks) { try { ks.forEach(k => { if (JR.d.days[k]) jrAutoSync(k); }); } catch (e) { } } // nach Massen-Änderung: nur schon vorhandene Tage aktualisieren
+async function jrNoAuto(fn) { JR.autoPause = (JR.autoPause || 0) + 1; try { return await fn(); } finally { JR.autoPause--; } } // Massenvorgänge (Sicherung laden, Kategorien ändern): Automatik aussetzen
+function jrAutoSync(dk) { if (!dk || window.__demo || JR.autoPause) return; JR.pend.add(dk); clearTimeout(JR.at); JR.at = setTimeout(jrAutoRun, 300); } // kurz sammeln, dann einmal speichern
+async function jrAutoRun() {
+  const ks = [...JR.pend]; JR.pend.clear();
+  try { await JR.loaded; } catch (e) { return; }
+  if (JR.loadErr || (JR.had && !Object.keys(JR.d.days).length)) return; // Schutz wie jrOk, aber still
+  let ch = false;
+  for (const k of ks) {
+    const o = JR.d.days[k], n = jrApply(o, k); if (n === o) continue;
+    const empty = !jrFilled(n) && !n.tags.length && !n.trainArt;
+    if (!o && (empty || jrAge(k) > 14)) continue; // neue Tage nur für die letzten 14 Tage; ältere nur aktualisieren, wenn schon vorhanden
+    // nie löschen: ein leer gewordener Tag bleibt als Hülle {tags:[],auto:[],off:[]} (zählt nicht als ausgefüllt; journal.json-Schutz verlässt sich darauf, dass Tage bleiben)
+    if (JSON.stringify(n) !== JSON.stringify(o)) { JR.d.days[k] = n; ch = true; }
+  }
+  if (!ch) return; await jrPersist(); renderJournal(); if (sync.cfg) setTimeout(() => syncRun(syncPending()), 800);
+}
+function jrOff(e, t) { e.tags = e.tags.filter(x => x !== t); e.auto = e.auto.filter(x => x !== t); if (!e.off.includes(t)) e.off.push(t); } // abgewählt: bleibt abgewählt, auch wenn die App es wieder wüsste
 function jrRenderTags() {
   const e = JR.e, on = new Set(e.tags);
   const ed = !!JR.edit, hid = jrHid(); $('#jrEditTags').textContent = ed ? 'Fertig' : 'Anpassen';
@@ -5086,7 +5126,8 @@ function jrRenderTags() {
   if (ed) {
     const hl = jrGroupsAll().flatMap(g => g[1]).filter(t => hid.includes(t));
     html += `<p class="hint" style="margin:12px 0 0">Zum Entfernen antippen. Eigene Kategorien unten hinzufügen.</p>` + (hl.length ? `<div class="jrgrp">Ausgeblendet – antippen zum Zurückholen</div><div class="chips">${hl.map(t => `<button class="chip rest" data-r="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : '');
-  } else if (e.auto && e.auto.length) html += `<p class="hint" style="margin:8px 0 0">Schon angehakt, weil die App es weiß: ${e.auto.map(esc).join(', ')}.</p>`;
+  } else if (e.auto && e.auto.length) html += `<p class="hint" style="margin:8px 0 0">Schon angehakt, weil die App es weiß: ${e.auto.map(t => esc(jrLbl(e, t))).join(', ')}.</p>`;
+  if (!ed && on.has('Training') && e.trainArt && e.trainArt.length && !(e.auto && e.auto.includes('Training'))) html += `<p class="hint" style="margin:8px 0 0">Training heute: ${e.trainArt.map(esc).join(', ')}</p>`;
   $('#jrTags').innerHTML = html;
   $('#jrTags').querySelectorAll('[data-r]').forEach(b => b.onclick = () => { JR.d.hidden = hid.filter(x => x !== b.dataset.r); jrPersist(); jrRenderTags(); });
   $('#jrTags').querySelectorAll('.chip[data-t]').forEach(b => b.onclick = () => {
@@ -5094,10 +5135,10 @@ function jrRenderTags() {
     if (ed) { // entfernen: eigene Kategorien werden gelöscht, vorgegebene ausgeblendet
       JR.d.custom = (JR.d.custom || []).filter(x => x !== t);
       if (JR_DAY.includes(t) || JR_SUPP.includes(t) || JR_MISC.includes(t) || (typeof SP !== 'undefined' && SP.list.some(s => s.n === t))) JR.d.hidden = [...new Set([...hid, t])];
-      e.tags = e.tags.filter(x => x !== t); jrPersist(); jrRenderTags(); return;
+      jrOff(e, t); jrPersist(); jrRenderTags(); return;
     }
-    const i = e.tags.indexOf(t); if (i >= 0) e.tags.splice(i, 1); else e.tags.push(t);
-    if (t === 'Ruhetag' && i < 0) e.tags = e.tags.filter(x => x !== 'Training'); if (t === 'Training' && i < 0) e.tags = e.tags.filter(x => x !== 'Ruhetag');
+    const i = e.tags.indexOf(t); if (i >= 0) jrOff(e, t); else { e.tags.push(t); e.off = e.off.filter(x => x !== t); e.auto = e.auto.filter(x => x !== t); } // von dir angetippt = nicht mehr automatisch
+    if (t === 'Ruhetag' && i < 0) jrOff(e, 'Training'); if (t === 'Training' && i < 0) e.tags = e.tags.filter(x => x !== 'Ruhetag');
     jrRenderTags();
   });
 }
@@ -5121,8 +5162,11 @@ function jrRenderSheet() {
 function openJournal(which = 0) {
   JR.edit = false;
   const k = JR.k = which ? jrYKey() : jrDayKey(), o = JR.d.days[k] || {};
-  const auto = o.tags ? [] : jrAutoTags(k);
-  JR.e = { meal: o.meal || '20:00', stress: o.stress || null, caf: o.caf || 0, cafLast: o.cafLast || '14:00', note: o.note || '', tags: (o.tags || auto).slice(), auto };
+  // alter, selbst ausgefüllter Tag: bleibt wie er ist (ohne Tags: wie früher vorausgewählt); sonst Stand der Automatik (nur im Sheet, gespeichert wird erst mit „Speichern“)
+  // Altbestand mit Tags: was die App heute erkennt, damals aber nicht angehakt war, gilt als bewusst abgewählt (off) – kommt beim Speichern nicht ungefragt dazu
+  JR.alt = !!(o.stress && o.auto === undefined && o.tags); const c0 = jrCalc(k);
+  const a = o.stress && o.auto === undefined ? (o.tags ? { tags: o.tags, auto: [], off: c0.tags.filter(t => !o.tags.includes(t)), trainArt: c0.art } :jrApply({ ...o, tags: [], auto: [], off: [] }, k)) : jrApply(o.tags || o.stress ? o : undefined, k) || {};
+  JR.e = { meal: o.meal || '20:00', stress: o.stress || null, caf: o.caf || 0, cafLast: o.cafLast || '14:00', note: o.note || '', tags: (a.tags || []).slice(), auto: (a.auto || []).slice(), off: (a.off || []).slice(), trainArt: a.trainArt };
   $('#jrDay').textContent = new Date(k + 'T12:00').toLocaleDateString('de-DE', { weekday: 'long', day: '2-digit', month: '2-digit' });
   $('#jrWhich').querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.w === (which ? 1 : 0)));
   $('#jrMeal').value = JR.e.meal; $('#jrCafLast').value = JR.e.cafLast; $('#jrNote').value = JR.e.note;
@@ -5138,7 +5182,10 @@ $('#jrSave').onclick = async () => {
   const e = JR.e; if (!e.stress) { toast('Bitte noch den Stress antippen (1–5).'); return; }
   if (JR.loadErr) { jrOk(); return; }
   const k = JR.k || jrDayKey(), caf = e.caf;
-  JR.d.days[k] = { meal: $('#jrMeal').value || null, stress: e.stress, caf, cafLast: caf ? $('#jrCafLast').value || null : null, tags: e.tags.slice(), note: $('#jrNote').value.trim() || undefined };
+  const ent = { meal: $('#jrMeal').value || null, stress: e.stress, caf, cafLast: caf ? $('#jrCafLast').value || null : null, tags: e.tags.slice(), note: $('#jrNote').value.trim() || undefined, auto: e.auto.filter(t => e.tags.includes(t)), off: e.off.filter(t => !e.tags.includes(t)) };
+  if (e.trainArt && e.trainArt.length) ent.trainArt = e.trainArt;
+  if (JR.alt) jrCalc(k).tags.forEach(t => { if (!ent.tags.includes(t) && !ent.off.includes(t)) ent.off.push(t); }); // Altbestand: nicht angehakte App-Tags bleiben weg
+  JR.d.days[k] = jrApply(ent, k);
   const remBefore = JSON.stringify(JR.d.rem); JR.d.rem = { on: $('#jrRemOn').checked, t: $('#jrRemT').value || '21:00', mOn: $('#jrRemMOn').checked, mt: $('#jrRemMT').value || '08:00' };
   try { await kvSet('journal', JR.d); JR.had = true; } catch (x) { }
   JR.edit = false; $('#jrSheet').hidden = true; renderJournal(); toast('Journal gespeichert ✓');
@@ -5149,7 +5196,7 @@ $('#jrSave').onclick = async () => {
 async function jrSchedule(user) {
   const r = JR.d.rem, any = r.on || r.mOn;
   const P = isNative() && HN(); if (!P) { if (user && any) toast('Erinnerungen gehen nur in der Android-App.'); return; }
-  const hm = t => t.split(':').map(Number), done = Object.keys(JR.d.days).sort().slice(-5), items = [];
+  const hm = t => t.split(':').map(Number), done = Object.keys(JR.d.days).filter(k => jrFilled(JR.d.days[k])).sort().slice(-5), items = [];
   // abends: fällt aus, wenn heute schon eingetragen · morgens: fällt aus, wenn gestern schon eingetragen
   if (r.on) { const [h, m] = hm(r.t || '21:00'); items.push({ h, m, title: 'Abend-Journal', text: 'Kurz eintragen: Essenszeit, Stress und Koffein – dauert 20 Sekunden.', url: 'trainingsapp://journal', skip: done.join(',') }); }
   if (r.mOn) { const [h, m] = hm(r.mt || '08:00'); items.push({ h, m, title: 'Journal von gestern', text: 'Gestern noch nicht eingetragen: Wann gegessen, wie viel Stress, wie viel Koffein?', url: 'trainingsapp://journal?d=gestern', skip: done.map(jrPlus1).join(',') }); }
@@ -5270,12 +5317,12 @@ OV_BLOCKS.splice(OV_BLOCKS.findIndex(b => b[0] === 'todayCard') + 1, 0, ['jrCard
 Object.assign(OV_WAIT, { jrCard: '', recCard: 'ab 2 Trainings' });
 { const _om = ovMini; ovMini = function (id, has) {
   try {
-    if (id === 'jrCard') { const e = JR.d.days[jrDayKey()]; return `<div class="wml">Abend-Journal</div><div><div class="wmv${e ? '' : ' t'}" style="color:${e ? 'var(--good)' : 'var(--acc)'}">${e ? '✓' : 'Offen'}</div><div class="wms">${e ? 'Heute eingetragen' : 'Essen, Stress, Koffein'}</div></div>`; }
+    if (id === 'jrCard') { const e = jrFilled(JR.d.days[jrDayKey()]); return `<div class="wml">Abend-Journal</div><div><div class="wmv${e ? '' : ' t'}" style="color:${e ? 'var(--good)' : 'var(--acc)'}">${e ? '✓' : 'Offen'}</div><div class="wms">${e ? 'Heute eingetragen' : 'Essen, Stress, Koffein'}</div></div>`; }
     if (id === 'recCard') { const S = streaks(state.sessions); return `<div class="wml">Serie</div><div><div class="wmv" style="color:var(--acc)">${S.cur}</div><div class="wms">${S.cur === 1 ? 'Tag' : 'Tage'} am Stück · Rekord ${S.best}</div></div>`; }
   } catch (e) { }
   return _om(id, has);
 }; }
-$('#ovGrid').addEventListener('click', e => { if (OV.edit || OV.justEdited) return; const m = e.target.closest('.wmini'); if (!m) return; const id = m.closest('.wdg').dataset.w; if (id === 'jrCard') openJournal(JR.d.days[jrDayKey()] || !JR.d.days[jrYKey()] ? 0 : 1); else if (id === 'recCard') { OV.size[id] = 'l'; ovSave(); } });
+$('#ovGrid').addEventListener('click', e => { if (OV.edit || OV.justEdited) return; const m = e.target.closest('.wmini'); if (!m) return; const id = m.closest('.wdg').dataset.w; if (id === 'jrCard') openJournal(jrFilled(JR.d.days[jrDayKey()]) || !jrFilled(JR.d.days[jrYKey()]) ? 0 : 1); else if (id === 'recCard') { OV.size[id] = 'l'; ovSave(); } });
 (() => { // die neuen Karten ins Widget-Raster einhängen (wie oben bei den anderen); Warnungen bleiben fest oben
   const g = $('#ovGrid');
   [['jrCard', 'Abend-Journal'], ['recCard', 'Rekorde & Serien']].forEach(([id, n]) => {
@@ -5373,7 +5420,7 @@ $('#bkExport').onclick = async () => {
 $('#bkImportBtn').onclick = () => $('#bkFile').click();
 $('#bkFile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  try {
+  await jrNoAuto(async () => { try { // beim Laden keine automatischen Journal-Tage für alte Trainings
     const d = JSON.parse(await f.text());
     if (!d || !Array.isArray(d.sessions)) throw new Error('Das ist keine Sicherung dieser App.');
     await ready; let n = 0;
@@ -5394,7 +5441,7 @@ $('#bkFile').onchange = async e => {
       else { const vor = JSON.stringify(JR.d), j = jrMerge(d.journal); if (JSON.stringify(JR.d) !== vor && await jrPersist()) { if (j) ex += ` · ${j} Journal-Tage`; /* auch nur eigene Kategorien speichern */ if (JR.d.rem.on || JR.d.rem.mOn) jrSchedule(false); } renderJournal(); }
     }
     toast(`${n} Trainings geladen${ex}`);
-  } catch (err) { toast(err.message || 'Sicherung konnte nicht gelesen werden.'); }
+  } catch (err) { toast(err.message || 'Sicherung konnte nicht gelesen werden.'); } });
 };
 
 // ===================== Diagramme neu zeichnen (Handy drehen, Hell/Dunkel wechseln) =====================
@@ -5422,7 +5469,7 @@ try {
 } catch (e) { }
 
 // ===================== App-Update (Service Worker) =====================
-const APP_VERSION = '2026.12.16-0847';
+const APP_VERSION = '2026.12.16-0906';
 $('#appVer').textContent = 'App-Version ' + APP_VERSION;
 if ('serviceWorker' in navigator) {
   let reloaded = false;
