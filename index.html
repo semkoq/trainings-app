@@ -4514,8 +4514,8 @@ const SP_CAT = [
   { n: 'Ashwagandha KSM-66', b: 'SciTec Nutrition', unit: 'Kapseln', pack: 60, dose: 1, times: ['20:00'], note: '1 Kapsel täglich mit Wasser', q: 'ashwagandha ksm66 ksm-66', img: 'https://scitecshop.de/images/product_images/17490_055eafb386e3.webp' },
   { n: 'EAA Xpress', b: 'SciTec Nutrition', unit: 'g', pack: 400, dose: 10, times: ['17:30'], note: '10 g in 400 ml Wasser, vor dem Training bzw. zwischen den Mahlzeiten', q: 'eaa aminosäuren xpress express', img: 'https://scitecshop.de/images/product_images/16046_83030777e52a.webp', chk: 'Packung 350 oder 400 g' },
   { n: 'Creatine Bites', b: 'SciTec Nutrition', unit: 'Tabletten', pack: 240, dose: 4, times: ['09:00'], note: '4 Kautabletten täglich = 3 g Kreatin, jederzeit', q: 'creatin kreatin bites kautabletten', img: 'https://scitecshop.de/images/product_images/17612_7070490e4193.webp' },
-  { n: 'Citrulline Malate 3000 mg', b: 'SciTec Nutrition', unit: 'Kapseln', pack: 90, dose: 3, times: ['17:30'], note: '3 Kapseln = 1 Portion, 30–60 Min vor dem Training', q: 'citrullin malat', img: 'https://scitecshop.de/images/product_images/7691_ee1e8373766e.webp' },
-  { n: 'Beta-Alanin 800 mg', b: 'SciTec Nutrition', unit: 'Kapseln', pack: 150, dose: 5, times: ['17:30'], note: '5 Kapseln täglich, z. B. 2 morgens + 3 vor dem Training', q: 'beta alanin beta-alanine', img: 'https://scitecshop.de/images/product_images/6619_e9625d749db7.webp' },
+  { n: 'Citrulline Malate', alt: 'Citrulline Malate 3000 mg', b: 'SciTec Nutrition', unit: 'g', pack: 300, dose: 3, times: ['17:30'], note: 'Pulver in Wasser einrühren, 30–60 Min vor dem Training', q: 'citrullin malat', img: 'https://scitecshop.de/images/product_images/7691_ee1e8373766e.webp' },
+  { n: 'Beta-Alanin', alt: 'Beta-Alanin 800 mg', b: 'SciTec Nutrition', unit: 'g', pack: 350, dose: 1.8, times: ['17:30'], note: 'Pulver in Wasser einrühren, z. B. vor dem Training', q: 'beta alanin beta-alanine', img: 'https://scitecshop.de/images/product_images/6619_e9625d749db7.webp' },
   { n: 'Vitamin Stack (120 Kapseln)', b: 'ESN', unit: 'Kapseln', pack: 120, dose: 1, times: ['08:00'], note: '1 Kapsel täglich mit reichlich Wasser oder Saft', q: 'vitamin stack multivitamin vitamine komplex', img: 'https://cdn.shopify.com/s/files/1/0845/1358/7515/files/VitaminStack_120Caps_2024x2024_shop-CJ4KvV-b_1265dc88-b931-4424-a006-fcac6ab20143.jpg?v=1793203137' },
   { n: 'Vitamin Stack (60 Kapseln)', b: 'ESN', unit: 'Kapseln', pack: 60, dose: 1, times: ['08:00'], note: '1 Kapsel täglich mit reichlich Wasser oder Saft', q: 'vitamin stack multivitamin vitamine komplex', img: 'https://cdn.shopify.com/s/files/1/0845/1358/7515/files/VitaminStack_120Caps_2024x2024_shop-CJ4KvV-b_1265dc88-b931-4424-a006-fcac6ab20143.jpg?v=1793203137' },
   { n: 'L-Tyrosin', b: 'GEN (German Elite Nutrition)', unit: 'Kapseln', pack: null, dose: null, times: ['08:00'], note: '', q: 'tyrosin l-tyrosin tyrosine gen german elite', img: 'https://vitalstoffversand.com/wp-content/uploads/2025/11/gen-026_1-600x600.webp', chk: 'Keine verlässlichen Angaben gefunden – bitte von der Packung eintragen' }
@@ -4537,12 +4537,12 @@ function spFillImgs() {
   SP.list.forEach(s => {
     if (s.img && !s.img.includes('openfoodfacts')) return;
     const toks = catNorm(s.n).split(' ').filter(Boolean), sb = catNorm(s.brand || ''); if (!toks.length) return;
-    const c = SP_CAT.find(c => { const cb = catNorm(c.b).split(' ')[0]; if (!c.img || (sb && !sb.includes(cb))) return false; const hay = catNorm(c.n + ' ' + c.q); return catNorm(c.n) === toks.join(' ') || (sb && toks.every(t => hay.includes(t))); });
+    const c = SP_CAT.find(c => { const cb = catNorm(c.b).split(' ')[0]; if (!c.img || (sb && !sb.includes(cb))) return false; const hay = catNorm(c.n + ' ' + c.q + ' ' + (c.alt || '')); return [c.n, c.alt].some(x => x && catNorm(x) === toks.join(' ')) || (sb && toks.every(t => hay.includes(t))); });
     if (c && s.img !== c.img) { s.img = c.img; n++; }
   });
   return n;
 }
-const spHave = c => SP.list.find(s => catNorm(s.n) === catNorm(c.n) && catNorm(s.brand || '') === catNorm(c.b));
+const spHave = c => SP.list.find(s => [c.n, c.alt].some(x => x && catNorm(s.n) === catNorm(x)) && catNorm(s.brand || '') === catNorm(c.b)); // alt = früherer Katalogname, schon Gespeichertes zählt weiter
 function spCatRender() {
   const q = $('#spCatIn').value.trim(), L = q ? spCatFind(q) : SP_CAT, box = $('#spCatRes');
   box.innerHTML = L.length ? L.map(c => {
@@ -5790,7 +5790,7 @@ try {
 } catch (e) { }
 
 // ===================== App-Update (Service Worker) =====================
-const APP_VERSION = '2026.12.20-1306';
+const APP_VERSION = '2026.12.20-1322';
 $('#appVer').textContent = 'App-Version ' + APP_VERSION;
 if ('serviceWorker' in navigator) {
   let reloaded = false;
