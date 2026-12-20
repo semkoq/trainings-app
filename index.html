@@ -519,6 +519,8 @@ h3 small{font:400 11px var(--f-mono);letter-spacing:0;text-transform:none;color:
 .stype select{font:600 26px var(--f-disp);text-transform:uppercase;letter-spacing:.02em;color:var(--txt)}
 .stype select option{font:15px var(--f-body);background:var(--card);color:var(--txt)}
 .sdate{font:12px var(--f-mono);color:var(--mut)}
+.sdate .link{font:500 12px var(--f-body);margin-left:6px;padding:4px 0}
+.snedit{margin-top:8px}.snedit .snrow{display:flex;gap:8px;margin-top:8px}.snedit .btn{flex:1;margin:0}
 /* Buttons & Eingaben */
 .btn{background:var(--acc);color:var(--on-acc);font:600 14px var(--f-disp);letter-spacing:.1em;text-transform:uppercase}
 .btn.ghost,.btn.ghost:disabled{background:var(--card2);color:var(--txt);border:1px solid var(--line)}
@@ -2013,7 +2015,8 @@ function openSession(s, isNew) {
     <div class="shead">
       <button class="back" id="backBtn">‹ ${isNew && s.source !== 'live' && s.source !== 'manuell' ? 'Import' : 'Verlauf'}</button>
       <div class="stype"><select id="sType">${[...TYPES, ...(TYPES.includes(s.type) ? [] : [s.type])].map(t => `<option ${t === s.type ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
-      <div class="sdate">${fmtDate(s.date)}${s.note ? ' · ' + esc(s.note) : ''}</div>
+      <div class="sdate">${fmtDate(s.date)}${s.note ? ' · ' + esc(s.note) : ''}<button class="link" id="noteEdit">${s.note ? 'ändern' : 'Kommentar hinzufügen'}</button></div>
+      <div class="snedit" id="noteBox" hidden><input type="text" id="noteIn" maxlength="200" placeholder="Kommentar" value="${esc(s.note || '')}"><div class="snrow"><button class="btn" id="noteSave">Speichern</button><button class="btn ghost" id="noteCancel">Abbrechen</button></div></div>
     </div>
     <div class="card"><div class="kgrid"><div>Dauer<b>${fmtDur(s.durationSec).replace(' min', '<small> min</small>').replace(' h', '<small> h</small>')}</b></div><div>Ø Puls<b>${s.avgHr ?? '–'}</b></div><div>Max<b>${s.maxHr != null ? Math.round(s.maxHr) : '–'}</b></div><div>Belastung<b>${s.trimp ?? '–'}</b></div></div>
     ${s.zones ? zoneStrip(s.zones, 'big') : ''}
@@ -2032,7 +2035,18 @@ function openSession(s, isNew) {
     <button class="del" id="delBtn">Training löschen</button>`;
   showView('session');
   $('#backBtn').onclick = () => { if (isNew && s.source !== 'live' && s.source !== 'manuell') showView('new'); else if (isNew) goMain('overview'); else { renderHistory(); showView('history'); } };
-  $('#sType').onchange = async e => { s.type = e.target.value; try { await store.saveSession(s); } catch (x) { } openSession(s, isNew); };
+  const noteOpen = (val = s.note || '') => { $('#noteBox').hidden = false; $('#noteEdit').hidden = true; const i = $('#noteIn'); i.value = val; i.focus(); };
+  const noteClose = () => { $('#noteBox').hidden = true; $('#noteEdit').hidden = false; };
+  const noteSave = async () => {
+    const b = $('#noteSave'); if (b.disabled) return; b.disabled = true;
+    const old = s.note, val = $('#noteIn').value.trim(); s.note = val;
+    try { await store.saveSession(s); } catch (x) { s.note = old; b.disabled = false; toast('Speichern fehlgeschlagen – Kommentar nicht geändert.'); return; }
+    toast(val ? 'Kommentar gespeichert' : 'Kommentar gelöscht'); openSession(s, isNew);
+  };
+  $('#noteEdit').onclick = () => noteOpen();
+  $('#noteCancel').onclick = noteClose; $('#noteSave').onclick = noteSave;
+  $('#noteIn').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); noteSave(); } else if (e.key === 'Escape') { e.preventDefault(); noteClose(); } };
+  $('#sType').onchange = async e => { const draft = $('#noteBox').hidden ? null : $('#noteIn').value; s.type = e.target.value; try { await store.saveSession(s); } catch (x) { } openSession(s, isNew); if (draft != null) { $('#noteBox').hidden = false; $('#noteEdit').hidden = true; $('#noteIn').value = draft; } };
   const sm = $('#setMax'); if (sm) sm.onclick = async () => { state.profile = refreshZb({ ...state.profile, max: s.maxHr }); try { await store.saveProfile(state.profile); } catch (x) { } fillProfileForm(); toast('Max-Puls aktualisiert'); openSession(s, isNew); };
   let armed = false;
   $('#delBtn').onclick = async e => {
@@ -5469,7 +5483,7 @@ try {
 } catch (e) { }
 
 // ===================== App-Update (Service Worker) =====================
-const APP_VERSION = '2026.12.16-0918';
+const APP_VERSION = '2026.12.20-1242';
 $('#appVer').textContent = 'App-Version ' + APP_VERSION;
 if ('serviceWorker' in navigator) {
   let reloaded = false;
