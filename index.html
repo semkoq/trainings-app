@@ -900,6 +900,12 @@ html,body{background:#000}
 .seg.zaseg button.on[data-z]:not([data-z="0"]){background:var(--zc);color:var(--bg);box-shadow:none}
 .zaseg [data-z="1"]{--zc:var(--z1)}.zaseg [data-z="2"]{--zc:var(--z2)}.zaseg [data-z="3"]{--zc:var(--z3)}.zaseg [data-z="4"]{--zc:var(--z4)}.zaseg [data-z="5"]{--zc:var(--z5)}
 #zaHint{margin-top:2px}
+/* ===== Puls-Verlauf (Abschnitt auswählen) ===== */
+#hrChart.tap{cursor:pointer}#hzTap{text-align:center;cursor:pointer}
+.hzhead{margin-top:6px}.hzhead h2{font:600 24px/1.2 var(--f-disp);text-transform:uppercase;letter-spacing:.02em;margin-top:4px}
+#hzCv{height:280px;touch-action:none;cursor:ew-resize;user-select:none;-webkit-user-select:none}
+.hzin input{font-family:var(--f-mono);text-align:center}.hzin input.bad,.hzin input.bad:focus{border-color:var(--bad);color:var(--bad);outline-color:var(--bad)}
+.hzchips{margin-top:12px}.hzchips .chip{font-family:var(--f-mono);font-size:12px}
 </style>
 </head>
 <body>
@@ -1020,6 +1026,7 @@ html,body{background:#000}
 </section>
 
 <section class="view" id="view-session" hidden></section>
+<section class="view" id="view-hrzoom" hidden></section>
 
 <section class="view" id="view-overview">
   <div class="card warncard" id="sickBox" hidden></div>
@@ -1553,7 +1560,22 @@ function analyzeSeries(arr, p) {
     zones[zf(hr)]++;
   }
   if (!n) throw new Error('Keine brauchbaren Pulswerte.');
-  // Belastungsphasen (≥85 % HFmax, ≥20 s) + Erholung nach 60 s
+  const efforts = effortPhases(arr, p).efforts;
+  const drops = efforts.filter(e => e.drop != null && e.drop > 0).map(e => e.drop);
+  return {
+    durationSec: n,
+    avgHr: Math.round(sum / n), maxHr: max, minHr: min,
+    kcal: Math.round(kcal), trimp: Math.round(trimp),
+    zones,
+    effortCount: efforts.length,
+    effortSec: efforts.reduce((a, e) => a + (e.end - e.start), 0),
+    hrr60: drops.length ? Math.round(drops.reduce((a, b) => a + b, 0) / drops.length) : null,
+    efforts: efforts.slice(0, 40).map(e => ({ s: e.start, d: e.end - e.start, p: e.peak, r: e.drop ?? null }))
+  };
+}
+
+// Belastungsphasen (≥85 % HFmax, ≥20 s) + Erholung nach 60 s, aus der ganzen Sekundenreihe; liefert auch die 5-s-geglättete Reihe
+function effortPhases(arr, p) {
   const s = smooth(arr, 5), thr = 0.85 * p.max;
   const efforts = []; let st = -1, lastAbove = -1;
   for (let i = 0; i <= s.length; i++) {
@@ -1577,16 +1599,75 @@ function analyzeSeries(arr, p) {
       if (lo < 999) e.drop = Math.round(endHr - lo);
     }
   }
-  const drops = efforts.filter(e => e.drop != null && e.drop > 0).map(e => e.drop);
+  return { sm: s, efforts };
+}
+
+// ---- Abschnitt im Puls-Verlauf auswerten ----
+// Sekundenreihe eines Trainings: hr1 (1 s), sonst hr.v auf Sekunden gestreckt (ungefähr)
+function hrSec(s) {
+  if (!s) return null;
+  if (Array.isArray(s.hr1) && s.hr1.some(x => x != null)) return { v: s.hr1, approx: false };
+  const h = s.hr, st = h && h.step > 0 ? Math.round(h.step) : 5;
+  if (!h || !Array.isArray(h.v) || !h.v.some(x => x != null)) return null;
+  const v = []; for (const x of h.v) for (let k = 0; k < st; k++) v.push(x);
+  return { v, approx: true };
+}
+// Uhrzeit-Text in Sekunden: "m", "mm:ss", "h:mm:ss", auch "75:00"; Punkt/Komma wie Doppelpunkt; sonst NaN
+function parseClock(str) {
+  const p = String(str == null ? '' : str).trim().replace(/[.,]/g, ':').split(':');
+  if (!p.every(x => /^\d+$/.test(x)) || p.length > 3) return NaN;
+  const n = p.map(Number);
+  if (n.length === 1) return n[0] * 60;
+  if (n.length === 2) return n[1] < 60 ? n[0] * 60 + n[1] : NaN;
+  return n[1] < 60 && n[2] < 60 ? n[0] * 3600 + n[1] * 60 + n[2] : NaN;
+}
+const SEG_CACHE = new WeakMap(); // Belastungsphasen je Pulsreihe, nur im Speicher; gilt nur für denselben Max-Puls
+function segPhases(v, p) {
+  const c = SEG_CACHE.get(v); if (c && c.max === p.max) return c.r;
+  const r = effortPhases(v, p); SEG_CACHE.set(v, { max: p.max, r }); return r;
+}
+const segAvg = a => { const g = a.filter(x => x != null); return g.length ? g.reduce((x, y) => x + y, 0) / g.length : null; };
+const segRnd = x => x == null ? null : Math.round(x);
+// Werte für den Abschnitt [a, b) in Sekunden; null ohne Pulskurve
+function segStats(s, a, b) {
+  const h = hrSec(s); if (!h) return null;
+  const v = h.v, L = v.length, p = s.prof || state.profile, zf = zoneFn(p);
+  a = Math.max(0, Math.min(L, Math.round(+a || 0))); b = Math.max(0, Math.min(L, Math.round(+b || 0))); if (b < a) [a, b] = [b, a];
+  const seg = v.slice(a, b), ph = segPhases(v, p), sm = ph.sm, zones = [0, 0, 0, 0, 0];
+  let n = 0, sum = 0, max = null, min = null, kcal = 0, trimp = 0, z85 = 0;
+  seg.forEach((hr, i) => {
+    if (sm[a + i] != null && sm[a + i] >= 0.85 * p.max) z85++;
+    if (hr == null) return;
+    n++; sum += hr; if (max == null || hr > max) max = hr; if (min == null || hr < min) min = hr;
+    kcal += kcalPerMin(hr, p) / 60; trimp += trimpMin(hr, p) / 60; zones[zf(hr)]++;
+  });
+  const avg = n ? Math.round(sum / n) : null, mid = Math.floor(seg.length / 2), h1 = segAvg(seg.slice(0, mid)), h2 = segAvg(seg.slice(mid));
+  const efforts = ph.efforts.filter(e => e.start >= a && e.start < b).map(e => ({ s: e.start, d: e.end - e.start, p: e.peak, r: e.drop ?? null }));
+  const drops = efforts.filter(e => e.r != null && e.r > 0).map(e => e.r);
+  // Erholung nach dem Abschnitt: Höchstwert der letzten 10 s minus Tiefstwert in 30/60 s danach
+  let after = null; const post = v.slice(b, b + 61), endMax = Math.max(...v.slice(Math.max(a, b - 10), b).filter(x => x != null));
+  if (post.filter(x => x != null).length >= 40 && isFinite(endMax)) {
+    const lo = k => { const g = post.slice(0, k + 1).filter(x => x != null); return g.length ? Math.min(...g) : null; };
+    const l30 = lo(30), l60 = lo(60);
+    after = { drop30: l30 == null ? null : Math.round(endMax - l30), drop60: l60 == null ? null : Math.round(endMax - l60), hr60: segRnd(v[b + 60]) };
+  }
+  const rounds = (s.rounds || []).filter(r => r.s != null && r.s <= b && r.s + r.d >= a && r.s < b).map(r => ({ r: r.r, s: r.s, d: r.d, avg: r.avg, max: r.max, drop: r.drop, full: r.s >= a && r.s + r.d <= b }));
+  // HRV aus Schlag-Abständen im Abschnitt, Artefakte wie in hrvFrom (Sprung > 20 % zum vorherigen Schlag)
+  let hrv = null, hrvWhy = null;
+  if (!Array.isArray(s.rr) || !Array.isArray(s.rrT) || !s.rr.length) hrvWhy = 'Training ohne Schlag-Abstände (nur Live-Training mit Brustgurt)';
+  else {
+    const ok = []; for (let i = 0; i < s.rr.length; i++) { if (!(s.rrT[i] >= a && s.rrT[i] < b)) continue; const q = s.rr[i - 1]; ok.push(q == null || Math.abs(s.rr[i] - q) / q < 0.2 ? s.rr[i] : NaN); }
+    const good = ok.filter(x => !isNaN(x)).length;
+    let sq = 0, m = 0; for (let i = 1; i < ok.length; i++) { const d = ok[i] - ok[i - 1]; if (isNaN(d)) continue; sq += d * d; m++; }
+    if (good >= 60 && m) hrv = { rmssd: Math.round(Math.sqrt(sq / m)), n: good }; else hrvWhy = 'Abschnitt zu kurz für HRV';
+  }
   return {
-    durationSec: n,
-    avgHr: Math.round(sum / n), maxHr: max, minHr: min,
-    kcal: Math.round(kcal), trimp: Math.round(trimp),
-    zones,
-    effortCount: efforts.length,
-    effortSec: efforts.reduce((a, e) => a + (e.end - e.start), 0),
-    hrr60: drops.length ? Math.round(drops.reduce((a, b) => a + b, 0) / drops.length) : null,
-    efforts: efforts.slice(0, 40).map(e => ({ s: e.start, d: e.end - e.start, p: e.peak, r: e.drop ?? null }))
+    a, b, dur: b - a, n, gap: seg.length - n, approx: h.approx,
+    avg, max: segRnd(max), min: segRnd(min), avgPct: n ? Math.round(sum / n / p.max * 100) : null, maxPct: n ? Math.round(max / p.max * 100) : null,
+    startHr: segRnd(segAvg(seg.slice(0, 10))), endHr: segRnd(segAvg(seg.slice(-10))), drift: h1 != null && h2 != null ? Math.round(h2 - h1) : null,
+    kcal: Math.round(kcal), kcalMin: n ? Math.round(kcal / (n / 60) * 10) / 10 : null, trimp: Math.round(trimp), trimpShare: s.trimp ? Math.round(Math.round(trimp) / s.trimp * 100) : null,
+    zones, z85, efforts, hrrIn: drops.length ? Math.round(drops.reduce((x, y) => x + y, 0) / drops.length) : null,
+    after, rounds, hrv, hrvWhy
   };
 }
 
@@ -2020,7 +2101,7 @@ function openSession(s, isNew) {
     </div>
     <div class="card"><div class="kgrid"><div>Dauer<b>${fmtDur(s.durationSec).replace(' min', '<small> min</small>').replace(' h', '<small> h</small>')}</b></div><div>Ø Puls<b>${s.avgHr ?? '–'}</b></div><div>Max<b>${s.maxHr != null ? Math.round(s.maxHr) : '–'}</b></div><div>Belastung<b>${s.trimp ?? '–'}</b></div></div>
     ${s.zones ? zoneStrip(s.zones, 'big') : ''}
-    ${s.hr ? `<canvas id="hrChart" height="200" style="margin-top:14px"></canvas>` : ''}</div>
+    ${s.hr ? `<canvas id="hrChart" height="200" style="margin-top:14px"></canvas>` : ''}${s.hr && hrSec(s) ? '<p class="hint" id="hzTap">Antippen für Abschnitt</p>' : ''}</div>
     ${s.zones ? `<div class="card"><h3>Zeit in Zonen <small>(Max ${s.prof.max} bpm)</small></h3>${s.zones.map((z, i) => {
       const pct = z / s.durationSec * 100;
       return `<div class="zrow"><span class="zl">${ZONE_NAMES[i]}</span><div class="zbar"><i style="width:${pct.toFixed(1)}%;background:${ZONE_COLORS[i]}"></i></div><span class="zv">${fmtDur(z).replace(' min', '').replace(' h', 'h')}</span></div>`;
@@ -2055,6 +2136,7 @@ function openSession(s, isNew) {
     state.sessions = state.sessions.filter(x => x.id !== s.id); renderHistory(); showView('history');
   };
   if (s.hr) requestAnimationFrame(() => drawHR($('#hrChart'), s));
+  if ($('#hzTap')) { $('#hrChart').classList.add('tap'); $('#hrChart').onclick = $('#hzTap').onclick = () => openHrZoom(s, isNew); }
   setupAI(s);
 }
 
@@ -2082,6 +2164,122 @@ function drawHR(cv, s) {
   let prev = null; const zf = zoneFn(s.prof);
   vals.forEach((v, i) => { if (v == null) { prev = null; return; } if (prev) { g.strokeStyle = ZONE_COLORS[zf(Math.max(v, prev.v))]; g.beginPath(); g.moveTo(x(prev.i), y(prev.v)); g.lineTo(x(i), y(v)); g.stroke(); } prev = { i, v }; });
 }
+
+// ---------- Puls-Verlauf: Abschnitt auswählen (speichert nichts) ----------
+let hz = null;
+const hzClock = sec => Math.floor(sec / 60) + ':' + String(Math.round(sec % 60)).padStart(2, '0');
+function openHrZoom(s, isNew) {
+  const h = hrSec(s); if (!h) return;
+  if (hz) clearTimeout(hz.t);
+  hz = { s, h, L: h.v.length, a: 0, b: h.v.length, t: 0, last: 0, base: null, drag: null };
+  const rounds = (s.rounds || []).filter(r => r.s != null && r.s < hz.L);
+  $('#view-hrzoom').innerHTML = `
+    <div class="hzhead"><button class="back" id="hzBack">‹ Training</button><h2>Puls-Verlauf</h2><div class="sdate">${esc(s.type)} · ${fmtDate(s.date)}</div></div>
+    <div class="card"><canvas id="hzCv"></canvas>
+      <div class="row hzin"><label>Von (min:sek)<input type="text" inputmode="decimal" id="hzVon" autocomplete="off"></label><label>Bis (min:sek)<input type="text" inputmode="decimal" id="hzBis" autocomplete="off"></label></div>
+      <p class="hint">Griffe ziehen oder Zeiten eintippen (Komma geht auch). Training: 0:00 bis ${hzClock(hz.L)}.</p>
+      <p class="hint">Zeiten sind aktive Trainingszeit, Pausen der Aufnahme zählen nicht mit.</p>
+      <div class="chips hzchips"><button class="chip" data-a="0" data-b="${hz.L}">Ganzes Training</button>${rounds.map(r => `<button class="chip" data-a="${+r.s}" data-b="${Math.min(hz.L, +r.s + +r.d)}">Runde ${+r.r}</button>`).join('')}</div>
+      ${s.rounds && s.rounds.length && !rounds.length ? '<p class="hint">Runden-Knöpfe gibt es erst bei neuen Trainings.</p>' : ''}
+    </div>
+    <div id="hzOut"></div>`;
+  showView('hrzoom');
+  $('#hzBack').onclick = () => { showView('session'); requestAnimationFrame(() => drawHR($('#hrChart'), s)); };
+  const typed = e => {
+    const von = $('#hzVon'), bis = $('#hzBis'), a = parseClock(von.value), b = parseClock(bis.value);
+    const okA = a >= 0 && a <= hz.L, okB = b >= 0 && b <= hz.L, pair = okA && okB && b - a >= Math.min(10, hz.L);
+    von.classList.toggle('bad', !okA); bis.classList.toggle('bad', !okB);
+    if (pair) hzSet(a, b); else if (okA && okB) e.target.classList.add('bad');
+  };
+  for (const i of [$('#hzVon'), $('#hzBis')]) { i.onchange = typed; i.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); i.blur(); } }; }
+  $('#view-hrzoom').querySelectorAll('.hzchips .chip').forEach(c => c.onclick = () => hzSet(+c.dataset.a, +c.dataset.b));
+  const cv = $('#hzCv');
+  const at = e => { const r = cv.getBoundingClientRect(); return Math.max(0, Math.min(hz.L, (e.clientX - r.left - HZ_L) / (r.width - HZ_L - HZ_R) * hz.L)); };
+  const move = e => { const t = at(e), m = Math.min(10, hz.L); if (hz.drag === 'a') hzSet(Math.min(t, hz.b - m), hz.b); else hzSet(hz.a, Math.max(t, hz.a + m)); };
+  cv.onpointerdown = e => {
+    if (e.button) return; e.preventDefault(); const t = at(e), da = Math.abs(t - hz.a), db = Math.abs(t - hz.b);
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    hz.drag = da < db || (da === db && t < hz.a) ? 'a' : 'b'; try { cv.setPointerCapture(e.pointerId); } catch (x) { } move(e);
+  };
+  cv.onpointermove = e => { if (hz.drag) move(e); };
+  cv.onpointerup = cv.onpointercancel = cv.onlostpointercapture = () => { hz.drag = null; };
+  hzSet(0, hz.L);
+  requestAnimationFrame(() => { hz.base = null; hzDraw(); });
+}
+// einziger Weg, den Abschnitt zu ändern
+function hzSet(a, b) {
+  if (!hz) return; const L = hz.L, m = Math.min(10, L);
+  a = Math.max(0, Math.min(L - m, Math.round(a))); b = Math.max(a + m, Math.min(L, Math.round(b)));
+  hz.a = a; hz.b = b;
+  for (const [id, v] of [['#hzVon', a], ['#hzBis', b]]) { const i = $(id); i.value = hzClock(v); i.classList.remove('bad'); }
+  $('#view-hrzoom').querySelectorAll('.hzchips .chip').forEach(c => c.classList.toggle('on', +c.dataset.a === a && +c.dataset.b === b));
+  hzDraw();
+  if (!hz.t) hz.t = setTimeout(() => { hz.t = 0; hz.last = Date.now(); hzOut(); }, Math.max(0, 80 - (Date.now() - hz.last)));
+}
+const HZ_L = 34, HZ_R = 12, HZ_T = 12, HZ_B = 22, HZ_H = 280;
+// Kurve einmal in ein Hintergrundbild zeichnen, beim Ziehen nur noch kopieren
+function hzBase(W, dpr) {
+  const cv = document.createElement('canvas'); cv.width = W * dpr; cv.height = HZ_H * dpr;
+  const g = cv.getContext('2d'); g.scale(dpr, dpr);
+  const prof = hz.s.prof || state.profile, v = hz.h.v, L = hz.L, pw = W - HZ_L - HZ_R, ph = HZ_H - HZ_T - HZ_B;
+  const k = Math.max(1, Math.floor(L / (pw * 2))), pts = [];
+  for (let i = 0; i < L; i += k) { const c = v.slice(i, i + k), n = c.filter(x => x != null); pts.push(n.length ? { t: i + (c.length - 1) / 2, v: n.reduce((a, b) => a + b, 0) / n.length } : null); }
+  const nums = v.filter(x => x != null);
+  const lo = Math.max(40, Math.floor((Math.min(...nums) - 10) / 10) * 10), hi = Math.max(prof.max, Math.max(...nums)) + 5;
+  const y = q => HZ_T + ph - (q - lo) / (hi - lo) * ph, x = t => HZ_L + t / L * pw;
+  const bounds = [0, ...zoneBounds(prof), 1e4];
+  for (let z = 0; z < 5; z++) { const a = Math.max(lo, bounds[z]), b = Math.min(hi, bounds[z + 1]); if (b <= a) continue; g.fillStyle = ZONE_COLORS[z] + '22'; g.fillRect(HZ_L, y(b), pw, y(a) - y(b)); }
+  g.fillStyle = C.mut; g.font = '11px ' + MONO; g.textAlign = 'right';
+  for (let q = Math.ceil(lo / 20) * 20; q <= hi; q += 20) { g.fillText(q, HZ_L - 6, y(q) + 4); g.strokeStyle = C.grid; g.beginPath(); g.moveTo(HZ_L, y(q)); g.lineTo(W - HZ_R, y(q)); g.stroke(); }
+  const totalMin = L / 60, tick = totalMin > 90 ? 30 : totalMin > 40 ? 10 : 5;
+  g.textAlign = 'center';
+  for (let m = 0; m <= totalMin; m += tick) g.fillText(m + "'", x(m * 60), HZ_H - 6);
+  g.lineWidth = 2; g.lineJoin = 'round'; g.lineCap = 'round';
+  let prev = null; const zf = zoneFn(prof);
+  for (const p of pts) { if (!p) { prev = null; continue; } if (prev) { g.strokeStyle = ZONE_COLORS[zf(Math.max(p.v, prev.v))]; g.beginPath(); g.moveTo(x(prev.t), y(prev.v)); g.lineTo(x(p.t), y(p.v)); g.stroke(); } prev = p; }
+  return cv;
+}
+function hzDraw() {
+  const cv = $('#hzCv'); if (!hz || !cv || !cv.clientWidth) return;
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, pw = W - HZ_L - HZ_R, ph = HZ_H - HZ_T - HZ_B;
+  if (!hz.base || hz.base.width !== Math.floor(W * dpr)) { cv.width = W * dpr; cv.height = HZ_H * dpr; hz.base = hzBase(W, dpr); }
+  const g = cv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height); g.drawImage(hz.base, 0, 0); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const xa = HZ_L + hz.a / hz.L * pw, xb = HZ_L + hz.b / hz.L * pw;
+  g.globalAlpha = 0.72; g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--card').trim();
+  g.fillRect(HZ_L, HZ_T, xa - HZ_L, ph); g.fillRect(xb, HZ_T, HZ_L + pw - xb, ph); g.globalAlpha = 1;
+  for (const x of [xa, xb]) {
+    g.strokeStyle = C.txt; g.lineWidth = 2; g.beginPath(); g.moveTo(x, HZ_T); g.lineTo(x, HZ_T + ph); g.stroke();
+    g.fillStyle = C.acc; g.beginPath(); g.arc(x, HZ_T + ph / 2, 10, 0, 7); g.fill(); g.stroke();
+  }
+}
+function hzOut() {
+  const box = $('#hzOut'); if (!hz || !box) return;
+  const s = hz.s, x = segStats(s, hz.a, hz.b); if (!x) return;
+  const prof = s.prof || state.profile;
+  const val = (v, u) => v == null ? '–' : v + (u ? ` <small>${u}</small>` : '');
+  const sign = v => v == null ? null : (v > 0 ? '+' : '') + v;
+  const fall = v => v == null ? '–' : `${v > 0 ? '−' : v < 0 ? '+' : ''}${Math.abs(v)} <small>bpm</small>`;
+  const tiles = a => `<div class="grid">${a.map(([l, v]) => `<div class="stat"><div class="l">${l}</div><div class="v">${v}</div></div>`).join('')}</div>`;
+  const minPct = x.min != null ? Math.round(x.min / prof.max * 100) : null;
+  const bpm = (v, pct) => v == null ? '–' : `${v} <small>bpm · ${pct} %</small>`;
+  const inPhases = x.efforts.reduce((a, e) => a + e.d, 0);
+  box.innerHTML = `${x.approx ? '<p class="hint">ungefähr – älteres Training mit 5-s-Werten</p>' : ''}
+    <div class="card"><h3>Überblick <small>${hzClock(x.a)} bis ${hzClock(x.b)}</small></h3>${tiles([
+      ['Dauer', fmtDur(x.n)], ['Zeitraum', fmtDur(x.dur)], ['Ø Puls', bpm(x.avg, x.avgPct)], ['Max Puls', bpm(x.max, x.maxPct)], ['Min Puls', bpm(x.min, minPct)],
+      ['Puls Start', val(x.startHr, 'bpm')], ['Puls Ende', val(x.endHr, 'bpm')], ['Drift', val(sign(x.drift), 'bpm')], ['Kalorien', val(x.n ? x.kcal : null, 'kcal')],
+      ['kcal pro Minute', val(x.kcalMin == null ? null : String(x.kcalMin).replace('.', ','))], ['Belastung', val(x.n ? x.trimp : null)], ['Anteil am Training', val(x.n ? x.trimpShare : null, '%')], ['Messlücken', x.gap ? fmtDur(x.gap) : 'keine']])}
+      <p class="hint">% = vom Max-Puls. Drift = Ø zweite Hälfte minus Ø erste Hälfte.</p></div>
+    <div class="card"><h3>Zeit in Zonen <small>(Max ${+prof.max} bpm)</small></h3>${x.zones.map((z, i) => `<div class="zrow"><span class="zl">${ZONE_NAMES[i]}</span><div class="zbar"><i style="width:${(x.n ? z / x.n * 100 : 0).toFixed(1)}%;background:${ZONE_COLORS[i]}"></i></div><span class="zv">${hzClock(z)}</span></div>`).join('')}
+      ${tiles([['Sekunden über 85 %', x.n ? fmtDur(x.z85) : '–']])}<p class="hint">Jede Sekunde ab 85 % Max, auch kurze Spitzen; „Zeit in Phasen“ zählt nur Belastungsphasen ab 20 s.</p></div>
+    <div class="card"><h3>Belastungsphasen <small>Start im Abschnitt</small></h3>${x.efforts.length ? `${tiles([['Anzahl', x.efforts.length], ['Zeit in Phasen', fmtDur(inPhases)]])}<div class="efforts" style="margin-top:10px">${x.efforts.map((e, i) => `<div class="ef"><b>${i + 1}</b><span>${hzClock(e.d)}</span><span>Peak ${e.p}</span><span>${e.r != null ? '−' + e.r : '–'}</span></div>`).join('')}</div><p class="hint">Dauer · Spitzenpuls · Pulsabfall in der Pause danach</p>` : '<p class="hint">Keine Phase ab 85 % (mindestens 20 s) in diesem Abschnitt.</p>'}</div>
+    <div class="card"><h3>Erholung</h3>${tiles([
+      ['Ø Abfall in Pausen', fall(x.hrrIn)], ['Abfall 30 s danach', fall(x.after && x.after.drop30)], ['Abfall 60 s danach', fall(x.after && x.after.drop60)], ['Puls 60 s danach', val(x.after && x.after.hr60, 'bpm')]])}
+      <p class="hint">Mehr Abfall = besser erholt.${x.after ? '' : ' „Danach“ braucht Pulsdaten nach dem Abschnitt.'}</p></div>
+    ${x.rounds.length ? `<div class="card"><h3>Runden im Abschnitt</h3><table class="rtab"><tr><th>Runde</th><th>Start</th><th>Dauer</th><th>Ø Puls</th><th>Max</th><th>Abfall</th></tr>${x.rounds.map(r => `<tr><td>${+r.r}${r.full ? '' : ' *'}</td><td>${hzClock(r.s)}</td><td>${hzClock(r.d)}</td><td>${+r.avg}</td><td>${+r.max}</td><td style="color:var(--good)">${r.drop != null ? '−' + +r.drop : '–'}</td></tr>`).join('')}</table>${x.rounds.some(r => !r.full) ? '<p class="hint">* nur teilweise ausgewählt – Werte gelten für die ganze Runde.</p>' : ''}</div>` : ''}
+    <div class="card"><h3>HRV</h3>${x.hrv ? tiles([['RMSSD', val(x.hrv.rmssd, 'ms')], ['Schläge', x.hrv.n]]) : `<p class="hint" style="margin-top:0">${esc(x.hrvWhy)}</p>`}</div>
+    <p class="hint">Gefühl, Anstrengung und Gerät-Kalorien gibt es nur fürs ganze Training.</p>`;
+}
+window.addEventListener('resize', () => { if (state.view !== 'hrzoom' || !hz) return; hz.base = null; requestAnimationFrame(hzDraw); });
 
 // ---------- KI-Coach ----------
 function md(t) {
@@ -2473,7 +2671,7 @@ function roundStats(arr, rounds) {
       const rs = arr.slice(rest.start, Math.min(rest.end, rest.start + 60) + 1).filter(x => x != null);
       if (rs.length >= 20 && isFinite(endHr)) drop = Math.round(endHr - Math.min(...rs));
     }
-    out.push({ r: r.round, d: r.end - r.start, avg: Math.round(seg.reduce((a, b) => a + b, 0) / seg.length), max: Math.round(Math.max(...seg)), drop });
+    out.push({ r: r.round, s: r.start, d: r.end - r.start, avg: Math.round(seg.reduce((a, b) => a + b, 0) / seg.length), max: Math.round(Math.max(...seg)), drop });
   }
   return out.length ? out : null;
 }
@@ -5370,6 +5568,16 @@ function startDemo() {
     mk(ago - 3, 'Sparring', 70, Math.round(rnd(140, 180)), 5, wi); mk(ago - 5, 'Kraft', 50, Math.round(rnd(40, 60)), 0, wi);
   }
   mk(2, 'Pratzen', 75, 150, 5, 6.5); mk(1, 'Kickboxen', 90, 268, 6, 7); mk(0, 'Laufen', 40, 60, 0, 7); // letzte Tage: viel zu viel fürs Tapering, neuer Rekord
+  { // Sparring heute mit 1-s-Kurve, Runden und Schlag-Abständen (für den Puls-Verlauf)
+    const hr1 = [], rounds = []; let t = 0, hr = p.max * 0.5;
+    const block = (sec, from, to, tau, wave) => { for (let i = 0; i < sec; i++, t++) { const goal = p.max * (from + (to - from) * i / sec + wave * Math.sin(t / 11)); hr += (goal - hr) / tau + rnd(-1.2, 1.2); hr1.push(Math.round(Math.min(p.max - 1, hr))); } };
+    block(420, 0.58, 0.72, 40, 0.02);
+    for (let n = 1; n <= 5; n++) { rounds.push({ phase: 'work', round: n, start: t, end: t + 180 }); block(180, 0.9 + n * 0.008, 0.92 + n * 0.008, 28, 0.035); rounds.push({ phase: 'rest', round: n, start: t, end: t + 60 }); block(60, 0.62, 0.62, 45 + n * 4, 0); }
+    block(300, 0.66, 0.52, 50, 0.01);
+    const rr = [], rrT = []; for (let at = 0; at < hr1.length;) { const q = hr1[Math.floor(at)], ms = Math.round(60000 / q + rnd(-1, 1) * Math.max(4, (190 - q) / 3)); rr.push(ms); rrT.push(Math.round(at * 10) / 10); at += ms / 1000; }
+    const d = new Date(now); d.setHours(17, 0, 0, 0);
+    list.push({ id: 'demo' + list.length, date: d.toISOString(), type: 'Sparring', note: '', source: 'live', ...analyzeSeries(hr1, p), prof: profSnap(p), hr: { step: 5, v: downsample(hr1, 5) }, hr1, rounds: roundStats(hr1, rounds), ...hrvFrom(rr, rrT, hr1), rpe: 7 });
+  }
   state.sessions = list.sort((a, b) => b.date.localeCompare(a.date));
   FC.f = { title: 'Fight Night', name: 'K1-Turnier', place: 'Demo-Halle', date: dayKey(new Date(now.getTime() + 6 * DAY)), cls: 67 };
   // WHOOP: 35 Tage normal, die letzten 2 Tage Ruhepuls hoch und HRV runter
@@ -5483,7 +5691,7 @@ try {
 } catch (e) { }
 
 // ===================== App-Update (Service Worker) =====================
-const APP_VERSION = '2026.12.20-1242';
+const APP_VERSION = '2026.12.20-1255';
 $('#appVer').textContent = 'App-Version ' + APP_VERSION;
 if ('serviceWorker' in navigator) {
   let reloaded = false;
