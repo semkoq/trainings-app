@@ -1,6 +1,6 @@
 # Trainings-App (Semir, K1-/Kickbox-Kämpfer)
 
-Herzfrequenz-Trainings-App für den Garmin HRM 600 Brustgurt. Sprache der App und der Antworten: **Deutsch**, locker und direkt. Semir ist kein Programmierer: Änderungen selbst machen und lokal testen (Preview „trainings-app“, Handy-Format), **dann erst fragen, ob online gestellt werden soll** – erst nach seinem OK Version hochzählen und pushen. Ihm kurz sagen, was neu ist, ob ein APK-Update nötig ist und dass er die App neu öffnen soll.
+Herzfrequenz-Trainings-App für den Garmin HRM 600 Brustgurt. App-Texte auf Deutsch. Lokal testen in der Preview „trainings-app“ (Handy-Format). Beim Abschluss Semir sagen: was neu ist, ob ein APK-Update nötig ist und dass er die App neu öffnen soll.
 
 ## Aufbau
 - **`index.html`** – die komplette App (HTML + CSS + JS in einer Datei, ~3.300 Zeilen, kein Build-Schritt, kein Framework). PWA.
@@ -11,9 +11,9 @@ Herzfrequenz-Trainings-App für den Garmin HRM 600 Brustgurt. Sprache der App un
 
 ## Deploy
 - GitHub Pages: https://semkoq.github.io/trainings-app/ – jeder Push auf `main` ist live.
-- **Bei jeder Änderung an `index.html` die Version hochzählen**, sonst lädt das Handy die alte Version:
-  - `index.html`: `APP_VERSION = '2026.11.23-0720'`
-  - `sw.js`: `const CACHE = 'trainings-app-2026.11.23-0720'`
+- **Bei jeder Änderung an `index.html` die Version hochzählen**, sonst lädt das Handy die alte Version. Erst kurz vor dem Merge nach Semirs Ok (sonst Konflikte zwischen Branches):
+  - `index.html`: `APP_VERSION = 'JJJJ.MM.TT-HHMM'`
+  - `sw.js`: `const CACHE = 'trainings-app-JJJJ.MM.TT-HHMM'`
   - Format `JJJJ.MM.TT-HHMM` (UTC), beide gleich.
 - Web-Änderungen brauchen keine neue APK (die APK lädt die Seite). Nur Änderungen in `android-src/` brauchen einen APK-Build.
 
@@ -30,7 +30,7 @@ Privates Repo **`semkoq/trainings-daten`** – die App lädt dorthin hoch: `sess
 - Design „Pulsmonitor“ (Stand 18.11.2026): die fünf Pulszonen-Farben `--z1`…`--z5` sind das Erkennungszeichen (Pulskurven in Zonenfarbe, Zonen-Streifen `zoneStrip()` in Verlauf und Training, Belastung als Zonen-Punkt). Schriften: Zahlen `--f-disp` (Chakra Petch), Beschriftungen `--f-mono` (IBM Plex Mono), Text `--f-body` (IBM Plex Sans). Akzent Pink-Rot `--acc`. **Keine Emojis.** Seit 20.11.2026 **immer schwarz** (Block „Schwarz 2026-11“ überschreibt die Tokens, auch bei hellem Handy) – Farben als Tokens am Ende des `<style>`-Blocks (spätere Regeln gewinnen).
 - Farben in JS/Canvas nie fest eintragen: `C.mut`, `C.txt`, `C.acc`, `C.good`, `C.bad`, `C.warn`, `C.grid*` und `ZONE_COLORS` kommen aus den CSS-Variablen (`readTheme()`), Canvas-Schrift `MONO`.
 - Zahleneingaben als `type="text" inputmode="decimal"` (deutsches Komma), mit `pnum()` parsen.
-- Nach Änderungen: JS-Syntax prüfen (Script-Block extrahieren, `node --check`; ohne Node: Seite lokal laden und Konsole auf Fehler prüfen), im Browser im Handy-Format (390×844) hell und dunkel testen, Screenshot anschauen.
+- Nach Änderungen: JS-Syntax prüfen (Script-Block extrahieren, `node --check`; ohne Node: Seite lokal laden und Konsole auf Fehler prüfen), im Browser im Handy-Format (390×844) testen (App ist immer schwarz), Screenshot anschauen.
 
 ## Sicherheit
 Keine Tokens, Passwörter oder Secrets in den Code. GitHub-PAT, WHOOP-Client-ID/Secret und der Keystore-Pass werden nur vom Nutzer in der App bzw. als GitHub-Secret eingegeben.
