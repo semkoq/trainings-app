@@ -905,7 +905,8 @@ html,body{background:#000}
 .hzhead{margin-top:6px}.hzhead h2{font:600 24px/1.2 var(--f-disp);text-transform:uppercase;letter-spacing:.02em;margin-top:4px}
 #hzCv{height:280px;touch-action:none;cursor:ew-resize;user-select:none;-webkit-user-select:none}
 .hzin input{font-family:var(--f-mono);text-align:center}.hzin input.bad,.hzin input.bad:focus{border-color:var(--bad);color:var(--bad);outline-color:var(--bad)}
-.hzchips{margin-top:12px}.hzchips .chip{font-family:var(--f-mono);font-size:12px}
+.hzchips{margin-top:12px}.hzchips .chip,.hzzoom .chip{font-family:var(--f-mono);font-size:12px}
+.hzzoom{margin:8px 0 4px}
 </style>
 </head>
 <body>
@@ -2170,14 +2171,15 @@ let hz = null;
 const hzClock = sec => Math.floor(sec / 60) + ':' + String(Math.round(sec % 60)).padStart(2, '0');
 function openHrZoom(s, isNew) {
   const h = hrSec(s); if (!h) return;
-  if (hz) clearTimeout(hz.t);
-  hz = { s, h, L: h.v.length, a: 0, b: h.v.length, t: 0, last: 0, base: null, drag: null };
+  if (hz) { clearTimeout(hz.t); cancelAnimationFrame(hz.raf); cancelAnimationFrame(hz.sraf); }
+  hz = { s, h, L: h.v.length, a: 0, b: h.v.length, va: 0, vb: h.v.length, t: 0, last: 0, base: null, key: '', raf: 0, sraf: 0, pts: new Map(), g: null };
   const rounds = (s.rounds || []).filter(r => r.s != null && r.s < hz.L);
   $('#view-hrzoom').innerHTML = `
     <div class="hzhead"><button class="back" id="hzBack">‹ Training</button><h2>Puls-Verlauf</h2><div class="sdate">${esc(s.type)} · ${fmtDate(s.date)}</div></div>
     <div class="card"><canvas id="hzCv"></canvas>
+      <div class="chips hzzoom"><button class="chip" id="hzZoomSel">Auf Abschnitt zoomen</button><button class="chip" id="hzZoomAll">Alles zeigen</button></div>
       <div class="row hzin"><label>Von (min:sek)<input type="text" inputmode="decimal" id="hzVon" autocomplete="off"></label><label>Bis (min:sek)<input type="text" inputmode="decimal" id="hzBis" autocomplete="off"></label></div>
-      <p class="hint">Griffe ziehen oder Zeiten eintippen (Komma geht auch). Training: 0:00 bis ${hzClock(hz.L)}.</p>
+      <p class="hint">Griffe ziehen oder Zeiten eintippen (Komma geht auch). Mit zwei Fingern zoomen und schieben. Training: 0:00 bis ${hzClock(hz.L)}.</p>
       <p class="hint">Zeiten sind aktive Trainingszeit, Pausen der Aufnahme zählen nicht mit.</p>
       <div class="chips hzchips"><button class="chip" data-a="0" data-b="${hz.L}">Ganzes Training</button>${rounds.map(r => `<button class="chip" data-a="${+r.s}" data-b="${Math.min(hz.L, +r.s + +r.d)}">Runde ${+r.r}</button>`).join('')}</div>
       ${s.rounds && s.rounds.length && !rounds.length ? '<p class="hint">Runden-Knöpfe gibt es erst bei neuen Trainings.</p>' : ''}
@@ -2189,22 +2191,106 @@ function openHrZoom(s, isNew) {
     const von = $('#hzVon'), bis = $('#hzBis'), a = parseClock(von.value), b = parseClock(bis.value);
     const okA = a >= 0 && a <= hz.L, okB = b >= 0 && b <= hz.L, pair = okA && okB && b - a >= Math.min(10, hz.L);
     von.classList.toggle('bad', !okA); bis.classList.toggle('bad', !okB);
-    if (pair) hzSet(a, b); else if (okA && okB) e.target.classList.add('bad');
+    if (pair) { hzSet(a, b); hzReveal(); } else if (okA && okB) e.target.classList.add('bad');
   };
   for (const i of [$('#hzVon'), $('#hzBis')]) { i.onchange = typed; i.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); i.blur(); } }; }
-  $('#view-hrzoom').querySelectorAll('.hzchips .chip').forEach(c => c.onclick = () => hzSet(+c.dataset.a, +c.dataset.b));
-  const cv = $('#hzCv');
-  const at = e => { const r = cv.getBoundingClientRect(); return Math.max(0, Math.min(hz.L, (e.clientX - r.left - HZ_L) / (r.width - HZ_L - HZ_R) * hz.L)); };
-  const move = e => { const t = at(e), m = Math.min(10, hz.L); if (hz.drag === 'a') hzSet(Math.min(t, hz.b - m), hz.b); else hzSet(hz.a, Math.max(t, hz.a + m)); };
-  cv.onpointerdown = e => {
-    if (e.button) return; e.preventDefault(); const t = at(e), da = Math.abs(t - hz.a), db = Math.abs(t - hz.b);
-    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-    hz.drag = da < db || (da === db && t < hz.a) ? 'a' : 'b'; try { cv.setPointerCapture(e.pointerId); } catch (x) { } move(e);
-  };
-  cv.onpointermove = e => { if (hz.drag) move(e); };
-  cv.onpointerup = cv.onpointercancel = cv.onlostpointercapture = () => { hz.drag = null; };
+  $('#view-hrzoom').querySelectorAll('.hzchips .chip').forEach(c => c.onclick = () => { hzSet(+c.dataset.a, +c.dataset.b); hzReveal(); });
+  $('#hzZoomSel').onclick = () => { const m = Math.max(2, (hz.b - hz.a) * .08); hzView(hz.a - m, hz.b + m); };
+  $('#hzZoomAll').onclick = () => hzView(0, hz.L);
+  hzGestures($('#hzCv'));
   hzSet(0, hz.L);
-  requestAnimationFrame(() => { hz.base = null; hzDraw(); });
+  requestAnimationFrame(() => { if (hz) { hz.base = null; hzDraw(); } });
+}
+// sichtbarer Ausschnitt [va, vb] in Sekunden: mindestens 30 s, immer innerhalb [0, L]
+function hzView(va, vb) {
+  const L = hz.L, span = Math.max(Math.min(30, L), Math.min(L, vb - va));
+  hz.va = Math.max(0, Math.min(L - span, (va + vb - span) / 2)); hz.vb = hz.va + span; hzDraw();
+}
+// liegt die Auswahl außerhalb, Ausschnitt mitschieben (wenn nötig weiter machen)
+function hzReveal() {
+  if (hz.a >= hz.va && hz.b <= hz.vb) return;
+  const span = Math.max(hz.vb - hz.va, (hz.b - hz.a) * 1.16), c = (hz.a + hz.b) / 2; hzView(c - span / 2, c + span / 2);
+}
+// Ein Finger: Griff ziehen / Ausschnitt schieben / antippen. Zwei Finger: zoomen und schieben. Mausrad: zoomen.
+function hzGestures(cv) {
+  const own = hz, pts = own.pts, MIN = () => Math.min(10, own.L);
+  const px = e => e.clientX - cv.getBoundingClientRect().left, pw = () => cv.clientWidth - HZ_L - HZ_R;
+  const time = x => own.va + (x - HZ_L) / pw() * (own.vb - own.va), pos = t => HZ_L + (t - own.va) / (own.vb - own.va) * pw();
+  const zoomed = () => own.vb - own.va < own.L - .01;
+  const nearer = t => { const da = Math.abs(t - own.a), db = Math.abs(t - own.b); return da < db || (da === db && t < own.a) ? 'a' : 'b'; };
+  const put = (h, t) => { if (h === 'a') hzSet(Math.min(t, own.b - MIN()), own.b); else hzSet(own.a, Math.max(t, own.a + MIN())); };
+  const drag = g => put(g.h, time(Math.max(HZ_L, Math.min(HZ_L + pw(), g.x + g.off))));
+  // am Rand läuft der Ausschnitt mit, solange der Finger dort bleibt
+  const scroll = (g, last) => {
+    own.sraf = requestAnimationFrame(now => {
+      if (hz !== own || own.g !== g || !cv.clientWidth) return;
+      const lo = HZ_L + 20, hi = HZ_L + pw() - 20, span = own.vb - own.va, dt = Math.min(.05, (now - last) / 1000 || 0);
+      g.freeL = g.freeL || g.x > lo; g.freeR = g.freeR || g.x < hi;
+      let d = 0;
+      if (g.x < lo && (g.freeL || g.x < g.x0 - 6) && own.va > 0 && (g.h === 'a' ? own.a > 0 : own.b > own.a + MIN())) d = -Math.min(1, (lo - g.x) / 30);
+      else if (g.x > hi && (g.freeR || g.x > g.x0 + 6) && own.vb < own.L && (g.h === 'b' ? own.b < own.L : own.a < own.b - MIN())) d = Math.min(1, (g.x - hi) / 30);
+      if (d && g.moved) { hzView(own.va + d * span * .8 * dt, own.vb + d * span * .8 * dt); drag(g); }
+      scroll(g, now);
+    });
+  };
+  const pinchStart = () => {
+    const [i, j] = [...pts.keys()], p = pts.get(i), q = pts.get(j);
+    own.g = { type: 'pinch', i, j, c: (p.x + q.x) / 2, d: Math.max(20, Math.hypot(p.x - q.x, p.y - q.y)), va: own.va, span: own.vb - own.va };
+  };
+  const pinchMove = g => {
+    const p = pts.get(g.i), q = pts.get(g.j), c = (p.x + q.x) / 2, d = Math.max(20, Math.hypot(p.x - q.x, p.y - q.y));
+    const span = Math.max(Math.min(30, own.L), Math.min(own.L, g.span * g.d / d)), va = g.va + (g.c - HZ_L) / pw() * g.span - (c - HZ_L) / pw() * span;
+    hzView(va, va + span);
+  };
+  cv.onpointerdown = e => {
+    if (e.button > 0) return; e.preventDefault();
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    try { cv.setPointerCapture(e.pointerId); } catch (x) { }
+    pts.set(e.pointerId, { x: px(e), y: e.clientY });
+    const g = own.g;
+    if (pts.size === 2) {
+      cancelAnimationFrame(own.sraf);
+      if (g && g.type === 'handle' && g.moved) hzSet(g.a, g.b); // zweiter Finger: Griff nicht verstellen
+      pinchStart();
+    } else if (pts.size === 1) {
+      const x = px(e), z = zoomed(), d = h => own[h] >= own.va && own[h] <= own.vb ? Math.abs(x - pos(own[h])) : Infinity;
+      let h = nearer(time(x)), off = 0, type = 'handle';
+      if (z) {
+        const da = d('a'), db = d('b');
+        if (Math.min(da, db) <= 24) { h = da < db || (da === db && x < pos(own.a)) ? 'a' : 'b'; off = pos(own[h]) - x; } else type = 'pan';
+      }
+      own.g = { type, h, off, x, x0: x, va: own.va, vb: own.vb, a: own.a, b: own.b, z, at: e.timeStamp, moved: false };
+      if (type === 'handle') scroll(own.g, performance.now());
+    }
+  };
+  cv.onpointermove = e => {
+    const p = pts.get(e.pointerId); if (!p) return;
+    p.x = px(e); p.y = e.clientY;
+    const g = own.g; if (!g) return;
+    if (g.type === 'pinch') { if (e.pointerId === g.i || e.pointerId === g.j) pinchMove(g); return; }
+    if (g.type === 'dead') return;
+    g.x = p.x;
+    if (!g.moved && Math.abs(g.x - g.x0) <= 6) return;
+    g.moved = true;
+    if (g.type === 'handle') drag(g);
+    else { const dt = (g.x - g.x0) / pw() * (g.vb - g.va); hzView(g.va - dt, g.vb - dt); }
+  };
+  const end = e => {
+    if (!pts.delete(e.pointerId)) return;
+    const g = own.g; if (!g) return;
+    cancelAnimationFrame(own.sraf);
+    // kurzer Tipp ohne Bewegung: näheren Griff dorthin
+    if (e.type === 'pointerup' && (g.type === 'handle' || g.type === 'pan') && !g.moved && (!g.z || e.timeStamp - g.at < 500)) { const t = time(Math.max(HZ_L, Math.min(HZ_L + pw(), g.x0))); put(nearer(t), t); }
+    // nach der Geste bewegt der übrige Finger nichts
+    if (!pts.size) own.g = null; else if (pts.size > 1) pinchStart(); else own.g = { type: 'dead' };
+  };
+  cv.onpointerup = cv.onpointercancel = cv.onlostpointercapture = end;
+  cv.onwheel = e => {
+    e.preventDefault(); if (pts.size) return;
+    const f = Math.exp(Math.max(-300, Math.min(300, e.deltaY * (e.deltaMode === 1 ? 30 : 1) * (e.ctrlKey ? 5 : 1))) * .002);
+    const x = Math.max(HZ_L, Math.min(HZ_L + pw(), px(e))), t = time(x), span = Math.max(Math.min(30, own.L), Math.min(own.L, (own.vb - own.va) * f)), va = t - (x - HZ_L) / pw() * span;
+    hzView(va, va + span);
+  };
 }
 // einziger Weg, den Abschnitt zu ändern
 function hzSet(a, b) {
@@ -2217,37 +2303,50 @@ function hzSet(a, b) {
   if (!hz.t) hz.t = setTimeout(() => { hz.t = 0; hz.last = Date.now(); hzOut(); }, Math.max(0, 80 - (Date.now() - hz.last)));
 }
 const HZ_L = 34, HZ_R = 12, HZ_T = 12, HZ_B = 22, HZ_H = 280;
-// Kurve einmal in ein Hintergrundbild zeichnen, beim Ziehen nur noch kopieren
+// Kurve je Ausschnitt einmal in ein Hintergrundbild zeichnen, beim Ziehen nur noch kopieren
 function hzBase(W, dpr) {
   const cv = document.createElement('canvas'); cv.width = W * dpr; cv.height = HZ_H * dpr;
   const g = cv.getContext('2d'); g.scale(dpr, dpr);
-  const prof = hz.s.prof || state.profile, v = hz.h.v, L = hz.L, pw = W - HZ_L - HZ_R, ph = HZ_H - HZ_T - HZ_B;
-  const k = Math.max(1, Math.floor(L / (pw * 2))), pts = [];
-  for (let i = 0; i < L; i += k) { const c = v.slice(i, i + k), n = c.filter(x => x != null); pts.push(n.length ? { t: i + (c.length - 1) / 2, v: n.reduce((a, b) => a + b, 0) / n.length } : null); }
+  const prof = hz.s.prof || state.profile, v = hz.h.v, L = hz.L, va = hz.va, span = hz.vb - va, pw = W - HZ_L - HZ_R, ph = HZ_H - HZ_T - HZ_B;
+  // Mittelwerte je k Sekunden (bei starkem Zoom 1 s), feste Raster-Grenzen, damit beim Schieben nichts flimmert
+  const k = Math.max(1, Math.floor(span / (pw * 2))), pts = [];
+  for (let i = Math.max(0, Math.floor(va / k) - 1) * k; i < Math.min(L, hz.vb + k); i += k) { const c = v.slice(i, i + k), n = c.filter(x => x != null); pts.push(n.length ? { t: i + (c.length - 1) / 2, v: n.reduce((a, b) => a + b, 0) / n.length } : null); }
   const nums = v.filter(x => x != null);
   const lo = Math.max(40, Math.floor((Math.min(...nums) - 10) / 10) * 10), hi = Math.max(prof.max, Math.max(...nums)) + 5;
-  const y = q => HZ_T + ph - (q - lo) / (hi - lo) * ph, x = t => HZ_L + t / L * pw;
+  const y = q => HZ_T + ph - (q - lo) / (hi - lo) * ph, x = t => HZ_L + (t - va) / span * pw;
   const bounds = [0, ...zoneBounds(prof), 1e4];
   for (let z = 0; z < 5; z++) { const a = Math.max(lo, bounds[z]), b = Math.min(hi, bounds[z + 1]); if (b <= a) continue; g.fillStyle = ZONE_COLORS[z] + '22'; g.fillRect(HZ_L, y(b), pw, y(a) - y(b)); }
   g.fillStyle = C.mut; g.font = '11px ' + MONO; g.textAlign = 'right';
   for (let q = Math.ceil(lo / 20) * 20; q <= hi; q += 20) { g.fillText(q, HZ_L - 6, y(q) + 4); g.strokeStyle = C.grid; g.beginPath(); g.moveTo(HZ_L, y(q)); g.lineTo(W - HZ_R, y(q)); g.stroke(); }
-  const totalMin = L / 60, tick = totalMin > 90 ? 30 : totalMin > 40 ? 10 : 5;
   g.textAlign = 'center';
-  for (let m = 0; m <= totalMin; m += tick) g.fillText(m + "'", x(m * 60), HZ_H - 6);
+  if (span < L - .01) { // im Zoom: m:ss mit passendem Schritt
+    const step = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].find(s => s / span * pw >= 52) || 7200;
+    for (let t = Math.ceil(va / step) * step; t <= hz.vb; t += step) { const l = hzClock(t), half = g.measureText(l).width / 2; if (x(t) - half >= 0 && x(t) + half <= W) g.fillText(l, x(t), HZ_H - 6); }
+  } else {
+    const totalMin = L / 60, tick = totalMin > 90 ? 30 : totalMin > 40 ? 10 : 5;
+    for (let m = 0; m <= totalMin; m += tick) g.fillText(m + "'", x(m * 60), HZ_H - 6);
+  }
+  g.save(); g.beginPath(); g.rect(HZ_L, HZ_T, pw, ph); g.clip();
   g.lineWidth = 2; g.lineJoin = 'round'; g.lineCap = 'round';
   let prev = null; const zf = zoneFn(prof);
   for (const p of pts) { if (!p) { prev = null; continue; } if (prev) { g.strokeStyle = ZONE_COLORS[zf(Math.max(p.v, prev.v))]; g.beginPath(); g.moveTo(x(prev.t), y(prev.v)); g.lineTo(x(p.t), y(p.v)); g.stroke(); } prev = p; }
+  g.restore();
   return cv;
 }
-function hzDraw() {
+// höchstens einmal je Bild zeichnen
+function hzDraw() { if (hz && !hz.raf) hz.raf = requestAnimationFrame(() => { hz.raf = 0; hzPaint(); }); }
+function hzPaint() {
   const cv = $('#hzCv'); if (!hz || !cv || !cv.clientWidth) return;
-  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, pw = W - HZ_L - HZ_R, ph = HZ_H - HZ_T - HZ_B;
-  if (!hz.base || hz.base.width !== Math.floor(W * dpr)) { cv.width = W * dpr; cv.height = HZ_H * dpr; hz.base = hzBase(W, dpr); }
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, pw = W - HZ_L - HZ_R, ph = HZ_H - HZ_T - HZ_B, key = [W, dpr, hz.va, hz.vb].join('|');
+  if (!hz.base || hz.key !== key) { if (cv.width !== Math.floor(W * dpr)) cv.width = W * dpr; if (cv.height !== Math.floor(HZ_H * dpr)) cv.height = HZ_H * dpr; hz.base = hzBase(W, dpr); hz.key = key; }
   const g = cv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height); g.drawImage(hz.base, 0, 0); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const xa = HZ_L + hz.a / hz.L * pw, xb = HZ_L + hz.b / hz.L * pw;
+  const pos = t => HZ_L + (t - hz.va) / (hz.vb - hz.va) * pw, clip = x => Math.max(HZ_L, Math.min(HZ_L + pw, x));
+  const xa = clip(pos(hz.a)), xb = clip(pos(hz.b));
   g.globalAlpha = 0.72; g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--card').trim();
   g.fillRect(HZ_L, HZ_T, xa - HZ_L, ph); g.fillRect(xb, HZ_T, HZ_L + pw - xb, ph); g.globalAlpha = 1;
-  for (const x of [xa, xb]) {
+  for (const t of [hz.a, hz.b]) {
+    if (t < hz.va - .01 || t > hz.vb + .01) continue; // Griff außerhalb des Ausschnitts
+    const x = pos(t);
     g.strokeStyle = C.txt; g.lineWidth = 2; g.beginPath(); g.moveTo(x, HZ_T); g.lineTo(x, HZ_T + ph); g.stroke();
     g.fillStyle = C.acc; g.beginPath(); g.arc(x, HZ_T + ph / 2, 10, 0, 7); g.fill(); g.stroke();
   }
@@ -5691,7 +5790,7 @@ try {
 } catch (e) { }
 
 // ===================== App-Update (Service Worker) =====================
-const APP_VERSION = '2026.12.20-1255';
+const APP_VERSION = '2026.12.20-1306';
 $('#appVer').textContent = 'App-Version ' + APP_VERSION;
 if ('serviceWorker' in navigator) {
   let reloaded = false;
