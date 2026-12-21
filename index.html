@@ -4377,7 +4377,7 @@ async function spExtPull() {
     if (done.length) {
       let ok = false; try { ok = await spSave(); } catch (e) { }
       if (!ok) { // nicht gespeichert: Einträge und Vorrat zurücknehmen, nichts quittieren
-        done.forEach(o => { const d = SP.log[o.dk], arr = d && d[o.id], i = arr ? arr.indexOf(o.x) : -1; if (i >= 0) arr.splice(i, 1); if (o.s.left != null) o.s.left += o.ab; if (arr && !arr.length) delete d[o.id]; if (d && !Object.keys(d).length) delete SP.log[o.dk]; });
+        done.forEach(o => { const d = SP.log[o.dk], arr = d && d[o.id], i = arr ? arr.indexOf(o.x) : -1; if (i >= 0) { arr.splice(i, 1); if (o.s.left != null) o.s.left += o.ab; } if (arr && !arr.length) delete d[o.id]; if (d && !Object.keys(d).length) delete SP.log[o.dk]; });
         renderSupps(); return;
       }
     }
