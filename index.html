@@ -3442,6 +3442,21 @@ async function nativeResync() {
     renderLive(); renderLiveButtons();
   } catch (e) { }
 }
+// Seite wurde neu geladen, der Dienst nimmt aber noch auf: Live-Ansicht wiederherstellen (nativ = Quelle der Wahrheit)
+async function nativeRestore(P) {
+  try {
+    const d = await P.snapshot(); if (!d || d.sec == null || live.running) return;
+    let dr = null; try { dr = JSON.parse(localStorage.getItem('ta_live_draft') || 'null'); } catch (e) { }
+    let t = dr && dr.type; if (!t) { try { t = localStorage.getItem('ta_last_type'); } catch (e) { } }
+    if (!t || !TYPES.includes(t)) t = 'Sonstiges';
+    Object.assign(live, { running: true, paused: !!d.paused, startedAt: new Date(d.startedAt || Date.now()), activeMs: d.sec * 1000, segStart: Date.now(), rounds: d.rounds || [], rr: d.rr || [], rrT: d.rrT || [], lastZone: -1, type: t, zaReady: true, zaNative: undefined, zaSent: null, za: null });
+    nativeRecompute(d.samples);
+    $('#lvType').textContent = t.toUpperCase(); if (dr && dr.note) $('#lvNote').value = dr.note;
+    const c = $('#lvDraft'); if (c) c.hidden = true;
+    clearInterval(live.tick); live.tick = setInterval(liveTick, 1000);
+    keepAwake(true); renderLiveButtons(); renderLive(); showView('live');
+  } catch (e) { }
+}
 function ivRenderNative(d) {
   if (!iv.native) return;
   if (!d.on) { if (iv.on) { iv.on = false; ivDone(); } return; }
@@ -3474,6 +3489,7 @@ async function nativeInit() {
     const info = await P.info();
     window.__apk = info;
     if (info.url) handleAppUrl(info.url);
+    if (info.recording && !live.running) await nativeRestore(P);
     if (info.connected) { live.connected = true; live.dev = { name: info.name }; live.bat = info.battery >= 0 ? info.battery : null; liveStatus('✓ Verbunden: ' + (info.name || 'Brustgurt'), 'good'); renderLiveButtons(); }
     else { const last = localStorage.getItem('ta_dev'); if (last && info.permissions) nativeConnect(last); }
     if (!info.batteryUnrestricted) { const n = document.createElement('div'); n.className = 'card'; n.id = 'battHint'; n.innerHTML = '<b>Für den Sperrbildschirm:</b><p class="hint">Damit Android die Aufzeichnung nicht stoppt, Akku-Optimierung für die App ausschalten.</p><button class="btn ghost" id="battBtn">Akku-Optimierung ausschalten</button>'; $('#view-start').insertBefore(n, $('#stGo')); $('#battBtn').onclick = async () => { await P.batterySettings(); n.remove(); }; }
