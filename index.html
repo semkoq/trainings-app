@@ -4522,11 +4522,11 @@ $('#amtSheet').onclick = e => { if (e.target.id === 'amtSheet') $('#amtSheet').h
 $('#amtSave').onclick = async () => {
   const { s, t, dk } = AMT, a = pnum($('#amtVal').value); if (!s) return; if (!(a > 0 && a <= 1000)) { toast('Bitte eine Menge eingeben.'); return; }
   const d = SP.log[dk] = SP.log[dk] || {}, arr = d[s.id] = d[s.id] || [], e = arr.find(x => x.s === t);
-  const oldLeft = s.left, oldA = e && e.a;
-  if (e) { if (s.left != null) s.left = Math.max(0, s.left + (e.a || 0) - a); e.a = a; } // nachträglich geändert: Vorrat korrigieren
+  const oldLeft = s.left, oldA = e && e.a, oldT = e && e.t;
+  if (e) { if (s.left != null) s.left = Math.max(0, s.left + (e.a || 0) - a); e.a = a; e.t = Date.now(); } // nachträglich geändert: Vorrat korrigieren; neue Zeit, damit ein älteres Wegnehmen vom Tablet den Eintrag nicht löscht
   else { arr.push({ s: t, a, t: Date.now() }); if (s.left != null) s.left = Math.max(0, s.left - a); }
   $('#amtSheet').hidden = true; const ok = await spSave();
-  if (!ok) { s.left = oldLeft; if (e) e.a = oldA; else { const i = arr.indexOf(arr.find(x => x.s === t)); if (i >= 0) arr.splice(i, 1); if (!arr.length) delete d[s.id]; if (!Object.keys(d).length) delete SP.log[dk]; } } // nicht gespeichert: Änderung im Speicher zurücknehmen
+  if (!ok) { s.left = oldLeft; if (e) { e.a = oldA; if (oldT === undefined) delete e.t; else e.t = oldT; } else { const i = arr.indexOf(arr.find(x => x.s === t)); if (i >= 0) arr.splice(i, 1); if (!arr.length) delete d[s.id]; if (!Object.keys(d).length) delete SP.log[dk]; } } // nicht gespeichert: Änderung im Speicher zurücknehmen
   if (ok) try { jrAutoSync(dk); } catch (e) { }
   renderSupps(); if (ok) toast(`${s.n}: ${spNum(a)} ${spU(s.unit, a)} ✓`); // sonst bleibt die Fehlermeldung von spSave stehen
 };
@@ -4815,7 +4815,8 @@ async function spPullTaken() { // in der Benachrichtigung auf „Genommen“ get
     const r = await P.suppTaken(), L = (r && r.list) || []; if (!L.length) return;
     for (const x of L) for (const id of String(x.ids || '').split(',')) {
       const s = SP.list.find(y => y.id === id); if (!s) continue;
-      const dk = dayKey(x.t), d = SP.log[dk] = SP.log[dk] || {}, arr = d[id] = d[id] || [], tm = String(x.key).split('|')[0]; if (arr.some(y => y.s === tm)) continue;
+      const dk = dayKey(x.t), d = SP.log[dk] = SP.log[dk] || {}, arr = d[id] = d[id] || [], tm = String(x.key).split('|')[0], da = arr.find(y => y.s === tm);
+      if (da) { if (x.t > (da.t || 0)) da.t = x.t; continue; } // schon abgehakt: nur die Zeit anheben, sonst löscht ein älteres Wegnehmen vom Tablet diese Einnahme (spExtPlan)
       const a = s.dose || 1; arr.push({ s: tm, a, t: x.t }); if (s.left != null) s.left = Math.max(0, s.left - a);
     }
     await spSave(); if (state.view === 'supps') renderSupps();
