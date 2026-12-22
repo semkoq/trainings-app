@@ -3155,11 +3155,15 @@ async function putFile(path, text, msg, sha, guard) { // guard(cur) = true → n
   }
 }
 // Upload mit Schutz: nur 404 gilt als „Datei fehlt“ (gh liefert dann null); jeder andere Fehler wirft → nichts hochladen, der nächste Sync versucht es erneut
+// text darf eine Funktion sein: text(cur) baut den Inhalt aus der gerade gelesenen GitHub-Fassung (supps.json: Quittungen übernehmen)
 async function syncGuarded(k, path, text, msg, foreign) {
   const guard = sync.force[k] ? null : foreign; sync.force[k] = false; // „Trotzdem hochladen“ gilt nur für diesen einen Versuch
   const cur = await gh('GET', 'contents/' + path);
   if (guard && guard(cur)) throw ghGuardErr();
-  await putFile(path, text, msg, cur && cur.sha, guard);
+  const t = typeof text === 'function' ? text(cur) : text;
+  // Neuholen bei 422/409: ergäbe die neue Fassung einen anderen Inhalt, nicht überschreiben – der nächste Sync versucht es erneut
+  const guard2 = t === text ? guard : c => { if (guard && guard(c)) return true; if (text(c) !== t) throw new Error('GitHub-Fassung geändert'); return false; };
+  await putFile(path, t, msg, cur && cur.sha, guard2);
   sync.block[k] = false;
 }
 function syncBlocked(k, e) {
@@ -3205,7 +3209,7 @@ async function syncRun(list) {
     try { const cur = await gh('GET', 'contents/profile.json'); await putFile('profile.json', JSON.stringify(state.profile, null, 1), 'Profil', cur && cur.sha); } catch (e) { }
     try { const cj = typeof CUT !== 'undefined' && (CUT.weights.length || Object.keys(CUT.days).length) ? JSON.stringify({ cfg: CUT.cfg, weights: CUT.weights, days: CUT.days }) : null; if (cj && cj !== sync.cutLast) { const cur = await gh('GET', 'contents/cut.json').catch(() => null); await putFile('cut.json', cj, 'Cut: Gewicht & Essen', cur && cur.sha); sync.cutLast = cj; } } catch (e) { }
     try { const fj = typeof FC !== 'undefined' && FC.f ? JSON.stringify(FC.f, null, 1) : null; if (fj && fj !== sync.fightLast) { const cur = await gh('GET', 'contents/fight.json').catch(() => null); await putFile('fight.json', fj, 'Fight Camp', cur && cur.sha); sync.fightLast = fj; } } catch (e) { }
-    try { const sj = typeof SP !== 'undefined' && !SP.loadErr && SP.list.length ? JSON.stringify({ list: SP.list.map(s => ({ ...s, img: s.img && s.img.startsWith('data:') ? null : s.img })), log: SP.log }) : null; if (sj && sj !== sync.suppLast) { await syncGuarded('supps', 'supps.json', sj, 'Supplements', spForeign); sync.suppLast = sj; } } catch (e) { syncBlocked('supps', e); }
+    try { const sj = typeof SP !== 'undefined' && !SP.loadErr && SP.list.length ? JSON.stringify({ list: SP.list.map(s => ({ ...s, img: s.img && s.img.startsWith('data:') ? null : s.img })), log: SP.log, ...(SP.ext && Object.keys(SP.ext).length ? { ext: SP.ext } : {}) }) : null; if (sj && sj !== sync.suppLast) { await syncGuarded('supps', 'supps.json', cur => spExtJoin(sj, cur), 'Supplements', spForeign); sync.suppLast = sj; } } catch (e) { syncBlocked('supps', e); }
     try { const bj = typeof BD !== 'undefined' && BD.list.length ? JSON.stringify(BD.list) : null; if (bj && bj !== sync.bodyLast) { const cur = await gh('GET', 'contents/body.json').catch(() => null); await putFile('body.json', bj, 'Körper-Messungen', cur && cur.sha); sync.bodyLast = bj; } } catch (e) { }
     try { const jj = typeof JR !== 'undefined' && !JR.loadErr && Object.keys(JR.d.days).length ? JSON.stringify(JR.d.days, null, 1) : null; if (jj && jj !== sync.jrLast) { await syncGuarded('journal', 'journal.json', jj, 'Abend-Journal', jrForeign); sync.jrLast = jj; } } catch (e) { syncBlocked('journal', e); }
     try { if (typeof WH !== 'undefined' && WH.data && WH.data.last && WH.data.last !== sync.whoopLast) { const cur = await gh('GET', 'contents/whoop.json'); await putFile('whoop.json', JSON.stringify(WH.data.days), 'WHOOP-Daten', cur && cur.sha); sync.whoopLast = WH.data.last; } } catch (e) { }
@@ -3245,6 +3249,7 @@ $('#syAll').onclick = () => { if (!sync.cfg) { syncStatus('Erst verbinden.'); re
   if (sync.cfg) $('#syToken').placeholder = '•••••• gespeichert';
   syncInfo(); if (sync.cfg) setTimeout(() => syncRun(syncPending()), 3000);
   window.addEventListener('online', () => syncRun(syncPending()));
+  setTimeout(spExtPull, 2000); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') spExtPull(); }); // Haken vom Tablet holen (höchstens 1x pro Minute)
 })();
 
 // ===================== LEISTUNG (Fitness / Ermüdung / Form) =====================
@@ -4354,6 +4359,65 @@ async function spPull() {
   } catch (e) { syncStatus('Zurückholen fehlgeschlagen: ' + (e.status ? 'GitHub ' + e.status : e.message)); }
 }
 $('#spPull').onclick = spPull;
+// ---- Haken vom Tablet: tablet-supps.json im Daten-Repo (schreibt nur das Tablet), Quittung in supps.json → ext {Kennung: Tag}; eigener kv-Schlüssel 'spExt' ----
+SP.ext = {};
+const spExtOk = (k, v) => /^[A-Za-z0-9-]{6,40}$/.test(k) && typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const spExtHas = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const spDayAdd = (dk, n) => { const [y, m, d] = dk.split('-').map(Number); return dayKey(new Date(y, m - 1, d + n)); };
+SP.extLoaded = (async () => { await SP.loaded; try { const x = await kvGet('spExt'); if (x && typeof x === 'object') Object.keys(x).forEach(k => { if (spExtOk(k, x[k])) SP.ext[k] = x[k]; }); } catch (e) { SP.extErr = true; } })();
+// Upload-Text mit den Quittungen aus GitHub vereinigen: hier können sie fehlen (Neuinstallation, Zurückholen, SP.extErr). Ohne sie würde ein abgewählter Tablet-Haken erneut gebucht. SP.ext und kv bleiben unberührt.
+function spExtJoin(sj, cur) {
+  let r = null; try { r = cur && JSON.parse(ghText(cur)); } catch (e) { }
+  const o = JSON.parse(sj), ext = {}, alt = spDayAdd(dayKey(new Date()), -60);
+  if (r && r.ext && typeof r.ext === 'object') Object.keys(r.ext).forEach(k => { if (spExtOk(k, r.ext[k]) && r.ext[k] >= alt) ext[k] = r.ext[k]; });
+  Object.assign(ext, o.ext); if (!Object.keys(ext).length) return sj;
+  return JSON.stringify({ ...o, ext });
+}
+// Reine Planung: welche Tablet-Ereignisse neu ins Log kommen und welche quittiert werden. Ungültige werden weder übernommen noch quittiert.
+function spExtPlan(datei, gesehen, list, log, heute) {
+  const out = { neu: [], quittiert: [] }, evs = datei && Array.isArray(datei.events) ? datei.events : null, q = {};
+  if (!evs || evs.length > 1000) return out;
+  const min = spDayAdd(heute, -30);
+  for (const e of evs) {
+    if (!e || typeof e !== 'object' || typeof e.ev !== 'string' || !/^[A-Za-z0-9-]{6,40}$/.test(e.ev) || typeof e.tag !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(e.tag) || e.tag < min || e.tag > heute) continue;
+    const s = list.find(x => x && x.id === e.id); if (!s || typeof e.s !== 'string' || !spTimes(s).includes(e.s) || typeof e.t !== 'number' || !isFinite(e.t)) continue;
+    if (spExtHas(gesehen, e.ev) || out.quittiert.includes(e.ev)) continue;
+    const k = e.tag + '|' + e.id + '|' + e.s;
+    if (!q[k] && !((log[e.tag] || {})[e.id] || []).some(x => x && x.s === e.s)) { out.neu.push([e.tag, e.id, { s: e.s, a: s.dose || 1, t: e.t, q: 'tablet' }]); q[k] = 1; }
+    out.quittiert.push(e.ev);
+  }
+  return out;
+}
+async function spExtPull() {
+  if (!sync.cfg || SP.loadErr || SP.extErr || window.__demo || !navigator.onLine || SP.extBusy || Date.now() - (SP.extLast || 0) < 60000) return;
+  SP.extBusy = true; SP.extLast = Date.now();
+  try {
+    await SP.loaded; await SP.extLoaded; if (SP.loadErr || SP.extErr) return;
+    const c = await gh('GET', 'contents/tablet-supps.json'); if (!c) return; // keine Tablet-Datei: nichts tun
+    let datei; try { datei = JSON.parse(ghText(c)); } catch (e) { return; }
+    const sc = await gh('GET', 'contents/supps.json'), r = sc ? JSON.parse(ghText(sc)) : {}, fern = {}; // Fehler → ganz abbrechen (catch unten)
+    if (r && r.ext && typeof r.ext === 'object') Object.keys(r.ext).forEach(k => { if (spExtOk(k, r.ext[k])) fern[k] = r.ext[k]; });
+    // ab hier kein await bis spSave: Prüfen und Abziehen in einem Block (spPullTaken/spToggle können parallel laufen)
+    const heute = dayKey(new Date()), gesehen = { ...fern, ...SP.ext }, p = spExtPlan(datei, gesehen, SP.list, SP.log, heute), done = [];
+    for (const [dk, id, x] of p.neu) {
+      const s = SP.list.find(y => y.id === id); if (!s) continue;
+      const d = SP.log[dk] = SP.log[dk] || {}, arr = d[id] = d[id] || []; if (arr.some(y => y.s === x.s)) continue;
+      arr.push(x); const l0 = s.left; if (s.left != null) s.left = Math.max(0, s.left - x.a); done.push({ s, dk, id, x, ab: s.left != null ? l0 - s.left : 0 });
+    }
+    if (done.length) {
+      let ok = false; try { ok = await spSave(); } catch (e) { }
+      if (!ok) { // nicht gespeichert: Einträge und Vorrat zurücknehmen, nichts quittieren
+        done.forEach(o => { const d = SP.log[o.dk], arr = d && d[o.id], i = arr ? arr.indexOf(o.x) : -1; if (i >= 0) { arr.splice(i, 1); if (o.s.left != null) o.s.left += o.ab; } if (arr && !arr.length) delete d[o.id]; if (d && !Object.keys(d).length) delete SP.log[o.dk]; });
+        renderSupps(); return;
+      }
+    }
+    const tagVon = {}; datei.events.forEach(e => { if (e && spExtOk(e.ev, e.tag) && !spExtHas(tagVon, e.ev)) tagVon[e.ev] = e.tag; });
+    const vor = JSON.stringify(SP.ext); Object.assign(SP.ext, fern); p.quittiert.forEach(k => { SP.ext[k] = tagVon[k]; });
+    const alt = spDayAdd(heute, -60); Object.keys(SP.ext).forEach(k => { if (SP.ext[k] < alt) delete SP.ext[k]; });
+    if (JSON.stringify(SP.ext) !== vor) { try { await kvSet('spExt', SP.ext); } catch (e) { } if (!done.length && sync.cfg) { clearTimeout(SP.st); SP.st = setTimeout(() => syncRun(syncPending()), 4000); } }
+    if (done.length) { [...new Set(done.map(o => o.dk))].forEach(dk => { try { jrAutoSync(dk); } catch (e) { } }); renderSupps(); toast('Vom Tablet übernommen: ' + done.length); }
+  } catch (e) { } finally { SP.extBusy = false; }
+}
 // Verbrauch pro Tag: aus deinem echten Abhaken der letzten bis zu 14 Tage – solange es das noch nicht gibt, aus dem Plan
 function spRate(s) {
   const plan = (s.dose || 1) * spTimes(s).length, W = Math.min(14, Math.floor((Date.now() - (s.created || Date.now())) / 864e5));
@@ -5808,7 +5872,7 @@ try {
 } catch (e) { }
 
 // ===================== App-Update (Service Worker) =====================
-const APP_VERSION = '2026.12.21-1849';
+const APP_VERSION = '2026.12.22-1658';
 $('#appVer').textContent = 'App-Version ' + APP_VERSION;
 if ('serviceWorker' in navigator) {
   let reloaded = false;
