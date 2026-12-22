@@ -55,4 +55,6 @@ Neuer eigener Fine-grained-Token nur für `trainings-daten`, "Contents: Read and
 - Token gestohlen: eigener Token, nur ein Repo, 90 Tage, Training-App nicht im Tablet-Chrome, bei Verlust widerrufen.
 - Doppelter Abzug: Prüfung "Uhrzeit schon abgehakt" im selben synchronen Block wie `spPullTaken`.
 - Erinnerung trotz Tablet-Haken, solange die Handy-App zu ist: bekannt und akzeptiert.
+- Quittungen (`ext`) fehlen auf dem Handy (Neuinstallation, "Supplements aus GitHub zurückholen", `spExt` nicht lesbar): Jeder Upload von `supps.json` vereinigt sie vorher mit denen aus GitHub (`spExtJoin` in `syncGuarded`); `spPull` und `putFile` bleiben unverändert.
+- Zurücknehmen am Tablet, nachdem das Handy den Haken schon übernommen hat: bekannte Grenze, muss am Handy (Training-App) wiederholt werden.
 - Testzeit/Probe-Modus schreibt falsche Tage: harte Sperre im Code und Test.
