@@ -4373,18 +4373,24 @@ function spExtJoin(sj, cur) {
   Object.assign(ext, o.ext); if (!Object.keys(ext).length) return sj;
   return JSON.stringify({ ...o, ext });
 }
-// Reine Planung: welche Tablet-Ereignisse neu ins Log kommen und welche quittiert werden. Ungültige werden weder übernommen noch quittiert.
+// Reine Planung: welche Tablet-Ereignisse neu ins Log kommen, welche Einnahmen entfernt (weg:true) und welche Ereignisse quittiert werden. Ungültige werden weder übernommen noch quittiert.
+// Mehrere Ereignisse zum selben Tag/Supplement/Uhrzeit: nur das mit dem größten t zählt (auch wenn es schon quittiert ist), die anderen werden nur quittiert.
 function spExtPlan(datei, gesehen, list, log, heute) {
-  const out = { neu: [], quittiert: [] }, evs = datei && Array.isArray(datei.events) ? datei.events : null, q = {};
+  const out = { neu: [], weg: [], quittiert: [] }, evs = datei && Array.isArray(datei.events) ? datei.events : null, ok = [], letztes = new Map(), key = e => e.tag + '|' + e.id + '|' + e.s;
   if (!evs || evs.length > 1000) return out;
   const min = spDayAdd(heute, -30);
   for (const e of evs) {
     if (!e || typeof e !== 'object' || typeof e.ev !== 'string' || !/^[A-Za-z0-9-]{6,40}$/.test(e.ev) || typeof e.tag !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(e.tag) || e.tag < min || e.tag > heute) continue;
-    const s = list.find(x => x && x.id === e.id); if (!s || typeof e.s !== 'string' || !spTimes(s).includes(e.s) || typeof e.t !== 'number' || !isFinite(e.t)) continue;
+    const s = list.find(x => x && x.id === e.id); if (!s || typeof e.s !== 'string' || typeof e.t !== 'number' || !isFinite(e.t) || (e.weg !== undefined && typeof e.weg !== 'boolean')) continue;
+    if (!e.weg && !spTimes(s).includes(e.s)) continue; // entfernen geht auch, wenn die Uhrzeit inzwischen geändert wurde
+    ok.push([e, s]); const l = letztes.get(key(e)); if (!l || e.t >= l.t) letztes.set(key(e), e);
+  }
+  for (const [e, s] of ok) {
     if (spExtHas(gesehen, e.ev) || out.quittiert.includes(e.ev)) continue;
-    const k = e.tag + '|' + e.id + '|' + e.s;
-    if (!q[k] && !((log[e.tag] || {})[e.id] || []).some(x => x && x.s === e.s)) { out.neu.push([e.tag, e.id, { s: e.s, a: s.dose || 1, t: e.t, q: 'tablet' }]); q[k] = 1; }
-    out.quittiert.push(e.ev);
+    out.quittiert.push(e.ev); if (letztes.get(key(e)).ev !== e.ev) continue;
+    const da = ((log[e.tag] || {})[e.id] || []).filter(x => x && x.s === e.s);
+    if (e.weg) { const alt = da.filter(x => !(x.t > e.t)); if (alt.length) out.weg.push([e.tag, e.id, alt]); } // später am Handy gesetzte Haken bleiben; ohne t: entfernen
+    else if (!da.length) out.neu.push([e.tag, e.id, { s: e.s, a: s.dose || 1, t: e.t, q: 'tablet' }]);
   }
   return out;
 }
@@ -4397,25 +4403,37 @@ async function spExtPull() {
     let datei; try { datei = JSON.parse(ghText(c)); } catch (e) { return; }
     const sc = await gh('GET', 'contents/supps.json'), r = sc ? JSON.parse(ghText(sc)) : {}, fern = {}; // Fehler → ganz abbrechen (catch unten)
     if (r && r.ext && typeof r.ext === 'object') Object.keys(r.ext).forEach(k => { if (spExtOk(k, r.ext[k])) fern[k] = r.ext[k]; });
+    await spPullTaken(); // erst „Genommen“ aus Benachrichtigungen buchen: sonst käme eine am Tablet entfernte Einnahme danach zurück
+    if (SP.loadErr) return;
     // ab hier kein await bis spSave: Prüfen und Abziehen in einem Block (spPullTaken/spToggle können parallel laufen)
-    const heute = dayKey(new Date()), gesehen = { ...fern, ...SP.ext }, p = spExtPlan(datei, gesehen, SP.list, SP.log, heute), done = [];
+    const heute = dayKey(new Date()), gesehen = { ...fern, ...SP.ext }, p = spExtPlan(datei, gesehen, SP.list, SP.log, heute), done = [], weg = [];
     for (const [dk, id, x] of p.neu) {
       const s = SP.list.find(y => y.id === id); if (!s) continue;
       const d = SP.log[dk] = SP.log[dk] || {}, arr = d[id] = d[id] || []; if (arr.some(y => y.s === x.s)) continue;
       arr.push(x); const l0 = s.left; if (s.left != null) s.left = Math.max(0, s.left - x.a); done.push({ s, dk, id, x, ab: s.left != null ? l0 - s.left : 0 });
     }
-    if (done.length) {
+    for (const [dk, id, xs] of p.weg) { // am Tablet weggenommen: Einnahme raus, Vorrat zurück, leere Reste entfernen
+      const s = SP.list.find(y => y.id === id), d = SP.log[dk], arr = d && d[id]; if (!s || !arr) continue;
+      const alt = arr.slice(); xs.forEach(x => { const i = arr.indexOf(x), ab = s.left != null ? x.a || 0 : 0; if (i < 0) return; arr.splice(i, 1); if (ab) s.left += ab; weg.push({ s, dk, id, x, ab, alt }); });
+      if (!arr.length) delete d[id]; if (!Object.keys(d).length) delete SP.log[dk];
+    }
+    const neu = done.length + weg.length;
+    if (neu) {
       let ok = false; try { ok = await spSave(); } catch (e) { }
       if (!ok) { // nicht gespeichert: Einträge und Vorrat zurücknehmen, nichts quittieren
         done.forEach(o => { const d = SP.log[o.dk], arr = d && d[o.id], i = arr ? arr.indexOf(o.x) : -1; if (i >= 0) { arr.splice(i, 1); if (o.s.left != null) o.s.left += o.ab; } if (arr && !arr.length) delete d[o.id]; if (d && !Object.keys(d).length) delete SP.log[o.dk]; });
+        weg.reverse().forEach(o => { // Entferntes an die alte Stelle zurück, außer die Uhrzeit wurde inzwischen neu abgehakt
+          const d = SP.log[o.dk] = SP.log[o.dk] || {}, arr = d[o.id] = d[o.id] || []; if (arr.some(y => y.s === o.x.s && !o.alt.includes(y))) return;
+          arr.splice(o.alt.indexOf(o.x), 0, o.x); if (o.s.left != null) o.s.left = Math.max(0, o.s.left - o.ab);
+        });
         renderSupps(); return;
       }
     }
     const tagVon = {}; datei.events.forEach(e => { if (e && spExtOk(e.ev, e.tag) && !spExtHas(tagVon, e.ev)) tagVon[e.ev] = e.tag; });
     const vor = JSON.stringify(SP.ext); Object.assign(SP.ext, fern); p.quittiert.forEach(k => { SP.ext[k] = tagVon[k]; });
     const alt = spDayAdd(heute, -60); Object.keys(SP.ext).forEach(k => { if (SP.ext[k] < alt) delete SP.ext[k]; });
-    if (JSON.stringify(SP.ext) !== vor) { try { await kvSet('spExt', SP.ext); } catch (e) { } if (!done.length && sync.cfg) { clearTimeout(SP.st); SP.st = setTimeout(() => syncRun(syncPending()), 4000); } }
-    if (done.length) { [...new Set(done.map(o => o.dk))].forEach(dk => { try { jrAutoSync(dk); } catch (e) { } }); renderSupps(); toast('Vom Tablet übernommen: ' + done.length); }
+    if (JSON.stringify(SP.ext) !== vor) { try { await kvSet('spExt', SP.ext); } catch (e) { } if (!neu && sync.cfg) { clearTimeout(SP.st); SP.st = setTimeout(() => syncRun(syncPending()), 4000); } }
+    if (neu) { [...new Set([...done, ...weg].map(o => o.dk))].forEach(dk => { try { jrAutoSync(dk); } catch (e) { } }); renderSupps(); toast([done.length && 'Vom Tablet übernommen: ' + done.length, weg.length && 'Am Tablet entfernt: ' + weg.length].filter(Boolean).join(' · ')); }
   } catch (e) { } finally { SP.extBusy = false; }
 }
 // Verbrauch pro Tag: aus deinem echten Abhaken der letzten bis zu 14 Tage – solange es das noch nicht gibt, aus dem Plan
@@ -4504,11 +4522,11 @@ $('#amtSheet').onclick = e => { if (e.target.id === 'amtSheet') $('#amtSheet').h
 $('#amtSave').onclick = async () => {
   const { s, t, dk } = AMT, a = pnum($('#amtVal').value); if (!s) return; if (!(a > 0 && a <= 1000)) { toast('Bitte eine Menge eingeben.'); return; }
   const d = SP.log[dk] = SP.log[dk] || {}, arr = d[s.id] = d[s.id] || [], e = arr.find(x => x.s === t);
-  const oldLeft = s.left, oldA = e && e.a;
-  if (e) { if (s.left != null) s.left = Math.max(0, s.left + (e.a || 0) - a); e.a = a; } // nachträglich geändert: Vorrat korrigieren
+  const oldLeft = s.left, oldA = e && e.a, oldT = e && e.t;
+  if (e) { if (s.left != null) s.left = Math.max(0, s.left + (e.a || 0) - a); e.a = a; e.t = Date.now(); } // nachträglich geändert: Vorrat korrigieren; neue Zeit, damit ein älteres Wegnehmen vom Tablet den Eintrag nicht löscht
   else { arr.push({ s: t, a, t: Date.now() }); if (s.left != null) s.left = Math.max(0, s.left - a); }
   $('#amtSheet').hidden = true; const ok = await spSave();
-  if (!ok) { s.left = oldLeft; if (e) e.a = oldA; else { const i = arr.indexOf(arr.find(x => x.s === t)); if (i >= 0) arr.splice(i, 1); if (!arr.length) delete d[s.id]; if (!Object.keys(d).length) delete SP.log[dk]; } } // nicht gespeichert: Änderung im Speicher zurücknehmen
+  if (!ok) { s.left = oldLeft; if (e) { e.a = oldA; if (oldT === undefined) delete e.t; else e.t = oldT; } else { const i = arr.indexOf(arr.find(x => x.s === t)); if (i >= 0) arr.splice(i, 1); if (!arr.length) delete d[s.id]; if (!Object.keys(d).length) delete SP.log[dk]; } } // nicht gespeichert: Änderung im Speicher zurücknehmen
   if (ok) try { jrAutoSync(dk); } catch (e) { }
   renderSupps(); if (ok) toast(`${s.n}: ${spNum(a)} ${spU(s.unit, a)} ✓`); // sonst bleibt die Fehlermeldung von spSave stehen
 };
@@ -4797,7 +4815,8 @@ async function spPullTaken() { // in der Benachrichtigung auf „Genommen“ get
     const r = await P.suppTaken(), L = (r && r.list) || []; if (!L.length) return;
     for (const x of L) for (const id of String(x.ids || '').split(',')) {
       const s = SP.list.find(y => y.id === id); if (!s) continue;
-      const dk = dayKey(x.t), d = SP.log[dk] = SP.log[dk] || {}, arr = d[id] = d[id] || [], tm = String(x.key).split('|')[0]; if (arr.some(y => y.s === tm)) continue;
+      const dk = dayKey(x.t), d = SP.log[dk] = SP.log[dk] || {}, arr = d[id] = d[id] || [], tm = String(x.key).split('|')[0], da = arr.find(y => y.s === tm);
+      if (da) { if (x.t > (da.t || 0)) da.t = x.t; continue; } // schon abgehakt: nur die Zeit anheben, sonst löscht ein älteres Wegnehmen vom Tablet diese Einnahme (spExtPlan)
       const a = s.dose || 1; arr.push({ s: tm, a, t: x.t }); if (s.left != null) s.left = Math.max(0, s.left - a);
     }
     await spSave(); if (state.view === 'supps') renderSupps();
@@ -5872,7 +5891,7 @@ try {
 } catch (e) { }
 
 // ===================== App-Update (Service Worker) =====================
-const APP_VERSION = '2026.12.22-1658';
+const APP_VERSION = '2026.12.22-1758';
 $('#appVer').textContent = 'App-Version ' + APP_VERSION;
 if ('serviceWorker' in navigator) {
   let reloaded = false;
