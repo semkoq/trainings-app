@@ -4904,9 +4904,27 @@ const bdDate = (d, o) => new Date(d + 'T12:00').toLocaleDateString('de-DE', o ||
   $('#bdMain').innerHTML = rows(BD_F.slice(0, 4).map(f)); $('#bdMoreF').innerHTML = rows(BD_F.slice(4).map(f)); $('#bdCircF').innerHTML = rows(BD_C.map(([k, n]) => inp('bdc_' + k, n)));
 })();
 (async () => { await ready; try { BD.list = await kvGet('body') || []; } catch (e) { } renderBody(); })();
-async function bdSave() {
-  BD.list.sort((a, b) => a.d.localeCompare(b.d)); await kvSet('body', BD.list); renderBody(); if (state.view === 'body') renderBodyView();
+// ---- Scan-Figur je Messdatum: nur auf diesem Gerät (kv „bodyFig:JJJJ-MM-TT“), nie in BD.list, Sync oder Sicherung ----
+const bdFigKey = d => 'bodyFig:' + d;
+function bdFigDrop() { if (BD.fig) ['v', 'r', 'h', 'l'].forEach(k => URL.revokeObjectURL(BD.fig[k])); BD.fig = null; BD.figN = (BD.figN || 0) + 1; }
+async function bdFigWrite(fn) { try { await idb.run('kv', 'readwrite', s => { fn(s); }); return true; } catch (e) { console.warn('Scan-Figur nicht gespeichert', e); return false; } finally { bdFigDrop(); } } // im Demo-Modus sperrt idb.run das Schreiben
+const bdFigPut = (d, f) => bdFigWrite(s => s.put({ v: f.v, r: f.r, h: f.h, l: f.l, pts: f.pts }, bdFigKey(d)));
+const bdFigDel = d => bdFigWrite(s => s.delete(bdFigKey(d)));
+const bdFigMove = (a, b) => bdFigWrite(s => { const g = s.get(bdFigKey(a)); g.onsuccess = () => { if (g.result) { s.put(g.result, bdFigKey(b)); s.delete(bdFigKey(a)); } }; }); // ohne Figur bei a bleibt b, wie es ist
+async function bdFigFor(d) { // neueste Figur mit Datum ≤ d: { d, v, r, h, l (Bild-URLs), pts } oder null; URLs gelten bis zum nächsten Aufruf mit anderer Figur oder bis zur nächsten Änderung
+  if (window.__demo || !d) return null;
+  try {
+    const has = new Set(BD.list.map(x => bdFigKey(x.d))), n = BD.figN, k = (await idb.run('kv', 'readonly', s => s.getAllKeys(IDBKeyRange.bound(bdFigKey(''), bdFigKey(d))))).filter(x => has.has(x)).pop(); if (!k) return null;
+    const f = BD.fig && bdFigKey(BD.fig.d) === k ? null : await kvGet(k);
+    if (window.__demo) return null; if (n !== BD.figN) return bdFigFor(d); // währenddessen geändert: neu lesen
+    if (BD.fig && bdFigKey(BD.fig.d) === k) return BD.fig; if (!f) return null;
+    const o = { d: k.slice(8), pts: f.pts }; ['v', 'r', 'h', 'l'].forEach(x => { o[x] = URL.createObjectURL(f[x]); }); bdFigDrop(); return BD.fig = o;
+  } catch (e) { console.warn('Scan-Figur nicht lesbar', e); return null; }
+}
+async function bdSave(fig) { // fig: Figur-Änderung, läuft nach den Werten und vor dem Neuzeichnen; liefert false, wenn sie nicht geklappt hat
+  BD.list.sort((a, b) => a.d.localeCompare(b.d)); await kvSet('body', BD.list); const ok = fig ? await fig() : true; renderBody(); if (state.view === 'body') renderBodyView();
   if (sync.cfg) { clearTimeout(BD.st); BD.st = setTimeout(() => syncRun(syncPending()), 4000); }
+  return ok;
 }
 function fatClass(fat) { // Einordnung nach ACE (American Council on Exercise)
   const f = state.profile.sex === 'f', t = f ? [14, 21, 25, 32] : [6, 14, 18, 25];
@@ -5050,22 +5068,23 @@ function openBody(x, isNew) {
   $('#bdExtra').textContent = ne || np ? `Außerdem dabei: ${ne ? ne + ' Arm- und Beinmaße' : ''}${ne && np ? ' und ' : ''}${np ? np + ' Punkte zur Haltung' : ''} – siehst du danach im Widget.` : '';
   $('#bdDel').hidden = !!isNew; $('#bodySheet').hidden = false;
 }
-$('#bdCancel').onclick = () => { $('#bodySheet').hidden = true; };
-$('#bodySheet').onclick = e => { if (e.target.id === 'bodySheet') $('#bodySheet').hidden = true; };
+$('#bdCancel').onclick = () => { $('#bodySheet').hidden = true; BD.edit = null; }; // verwirft auch die gelesene Figur
+$('#bodySheet').onclick = e => { if (e.target.id === 'bodySheet') $('#bdCancel').onclick(); };
 $('#bdSave').onclick = async () => {
   const d = $('#bdDate').value; if (!d) { toast('Bitte ein Datum wählen.'); return; }
-  const E = BD.edit, x = { d, t: E.t || Date.now(), src: E.src || null }, r2 = v => Math.round(v * 100) / 100;
+  const E = BD.edit, old = BD.isNew ? null : E.d, x = { d, t: E.t || Date.now(), src: E.src || null }, r2 = v => Math.round(v * 100) / 100;
   BD_F.forEach(([k, , , [lo, hi]]) => { const v = pnum($('#bd_' + k).value); if (v >= lo && v <= hi) x[k] = r2(v); });
   const circ = {}; BD_C.forEach(([k]) => { const v = pnum($('#bdc_' + k).value); if (v >= 10 && v <= 250) circ[k] = r2(v); });
   if (Object.keys(circ).length) x.circ = circ;
   if (E.ext && Object.keys(E.ext).length) x.ext = E.ext; if (E.post && E.post.length) x.post = E.post; if (E.ranges) x.ranges = E.ranges;
   if (x.kg == null && x.fat == null && !x.circ) { toast('Mindestens Gewicht, Körperfett oder einen Umfang eintragen.'); return; }
   BD.list = BD.list.filter(y => y.d !== d && y !== E); BD.list.push(x);
-  await bdSave(); $('#bodySheet').hidden = true; toast('Messung gespeichert');
+  const ok = await bdSave(E.figs ? () => bdFigPut(d, E.figs) : old && old !== d ? () => bdFigMove(old, d) : null); // neuer Import ohne Figur am selben Tag: alte Figur bleibt
+  $('#bodySheet').hidden = true; toast(ok ? 'Messung gespeichert' : 'Werte gespeichert, aber die Scan-Figur nicht (Speicher voll?)');
   if (x.h && !CUT.cfg.h) { CUT.cfg.h = Math.round(x.h); await cutSave(); }
   if (x.kg != null) await bdToCut(x);
 };
-$('#bdDel').onclick = async () => { if (!confirm('Messung wirklich löschen?')) return; BD.list = BD.list.filter(y => y !== BD.edit); await bdSave(); $('#bodySheet').hidden = true; };
+$('#bdDel').onclick = async () => { if (!confirm('Messung wirklich löschen?')) return; const E = BD.edit; BD.list = BD.list.filter(y => y !== E); const ok = await bdSave(() => bdFigDel(E.d)); $('#bodySheet').hidden = true; if (!ok) toast('Messung gelöscht, aber die Scan-Figur konnte nicht entfernt werden.'); };
 async function bdToCut(x) { // Gewicht der Messung auch in die Gewichtskurve (Cut, Kampfgewicht) übernehmen
   try {
     CUT.weights = CUT.weights.filter(w => w.d !== x.d); CUT.weights.push({ d: x.d, kg: x.kg }); CUT.weights.sort((a, b) => a.d.localeCompare(b.d)); CUT.weights = CUT.weights.slice(-400);
