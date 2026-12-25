@@ -4925,7 +4925,7 @@ const bdFigPut = (d, f) => bdFigWrite(s => s.put({ v: f.v, r: f.r, h: f.h, l: f.
 const bdFigDel = d => bdFigWrite(s => s.delete(bdFigKey(d)));
 const bdFigMove = (a, b) => bdFigWrite(s => { const g = s.get(bdFigKey(a)); g.onsuccess = () => { if (g.result) { s.put(g.result, bdFigKey(b)); s.delete(bdFigKey(a)); } }; }); // ohne Figur bei a bleibt b, wie es ist
 async function bdFigFor(d) { // neueste Figur mit Datum ≤ d: { d, v, r, h, l (Bild-URLs), pts } oder null; URLs gelten bis zum nächsten Aufruf mit anderer Figur oder bis zur nächsten Änderung
-  if (window.__demo || !d) return null;
+  if (window.__demo || /[?&]demo\b/.test(location.search) || !d) return null; // ?demo: startDemo läuft erst kurz nach dem Laden
   try {
     const has = new Set(BD.list.map(x => bdFigKey(x.d))), n = BD.figN, k = (await idb.run('kv', 'readonly', s => s.getAllKeys(IDBKeyRange.bound(bdFigKey(''), bdFigKey(d))))).filter(x => has.has(x)).pop(); if (!k) return null;
     const f = BD.fig && bdFigKey(BD.fig.d) === k ? null : await kvGet(k);
