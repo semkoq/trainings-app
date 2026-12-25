@@ -831,15 +831,30 @@ html,body{background:#000}
 #ovTray .link{background:none;border:0;font:500 13px var(--f-body);margin-top:12px;cursor:pointer}
 /* ===== Körper ===== */
 .bdh{display:flex;justify-content:space-between;align-items:center}
-.bdtop{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.bdtop>div{display:flex;flex-direction:column}
-.bdtop span{font:500 10.5px var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
-.bdtop b{font:600 38px/1.05 var(--f-disp);font-variant-numeric:tabular-nums;margin-top:2px}.bdtop b small{font:12px var(--f-mono);color:var(--mut)}
-.bdtop em{font:600 12px var(--f-mono);font-style:normal;margin-top:2px}
-.bdtop i{font:600 12px var(--f-body);font-style:normal;color:var(--mut);margin-top:2px}
+.bdseg{display:flex;gap:4px;background:var(--card2);border-radius:10px;padding:3px;margin-top:12px}
+.bdseg button{flex:1;border:0;background:none;color:var(--mut);font:600 12px var(--f-body);padding:8px 0;border-radius:8px;cursor:pointer}
+.bdseg button.on{background:var(--acc);color:var(--on-acc)}
+.bdstage{position:relative;max-width:360px;min-height:460px;margin:12px auto 0;overflow:hidden;touch-action:pan-y;cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.bdfig{position:absolute;z-index:1;right:-30px;top:6px;width:248px;height:440px;object-fit:contain;pointer-events:none}
+.bdfloor{position:absolute;right:0;bottom:4px;width:200px;height:34px;border-radius:50%;border:1px solid color-mix(in srgb,var(--acc) 40%,transparent);background:radial-gradient(closest-side,color-mix(in srgb,var(--acc) 18%,transparent),transparent)}
+.bdinfo{width:112px}
+.bdflat{margin-top:14px}
+.bdbig{font:700 56px/1 var(--f-disp);font-variant-numeric:tabular-nums;margin-top:2px;white-space:nowrap}.bdbig small{font:13px var(--f-mono);color:var(--mut);margin-left:3px}
+.bdinfo>em,.bdflat>em{display:block;font:600 12px var(--f-mono);font-style:normal;margin-top:2px}
+.bdlist{margin-top:12px}.bdlist>div{display:flex;flex-direction:column;border-top:1px solid var(--line);padding:5px 0 4px}
+.bdlist.two{display:grid;grid-template-columns:1fr 1fr;column-gap:14px}
+.bdlist .lbl{margin:0;font-size:10px}
+.bdlist b{font:600 19px/1.2 var(--f-disp);font-variant-numeric:tabular-nums;white-space:nowrap}.bdlist b small{font:11px var(--f-mono);color:var(--mut)}
+.bdlist b em{font:600 11px var(--f-mono);font-style:normal;margin-left:5px}
+.bdviews{display:flex;justify-content:center;gap:6px;margin-top:8px}
+.bdviews button{border:1px solid var(--line);background:none;color:var(--mut);font:500 11px var(--f-mono);padding:6px 12px;border-radius:99px;cursor:pointer}
+.bdviews button.on{color:var(--txt);border-color:var(--acc)}
+.bdnote{text-align:center;margin-top:8px}
+.bdum{display:block;width:100%;max-width:400px;height:auto;margin:10px auto 0;user-select:none;-webkit-user-select:none}
+.bdum image{pointer-events:none}
+.bdum text{font-family:var(--f-mono);font-size:27px;fill:var(--mut)}.bdum text.v{font-family:var(--f-disp);font-weight:600;font-size:42px;fill:var(--txt)}
+.bdum path{stroke:color-mix(in srgb,var(--acc) 55%,transparent);stroke-width:2;fill:none}.bdum circle{fill:var(--acc)}
 .bdsplit{display:flex;height:8px;border-radius:4px;overflow:hidden;margin-top:14px;gap:2px}
-.bdsplit i:first-child{background:var(--z2)}.bdsplit i:last-child{background:var(--acc)}
-.bdlab{display:flex;justify-content:space-between;font:11px var(--f-mono);color:var(--mut);margin-top:5px}
 .bdrow{cursor:pointer}
 #bdMore summary,#bdCircD summary{list-style:none;font:500 13px var(--f-body);color:var(--acc);margin-top:12px;cursor:pointer}
 #bdMore summary::-webkit-details-marker,#bdCircD summary::-webkit-details-marker{display:none}
@@ -849,7 +864,6 @@ html,body{background:#000}
 .bdtab td:first-child,.bdtab th:first-child{text-align:left;font-family:var(--f-body);color:var(--txt)}
 .bdtab td:last-child{color:var(--mut)}
 .bdsplit.bal i:first-child{background:var(--z2)}.bdsplit.bal i:last-child{background:var(--z3)}
-.egrid div em{display:block;font:600 11px var(--f-mono);font-style:normal;margin-top:1px}
 /* Körper – Detail-Seite */
 .bdmore{display:flex;justify-content:center;align-items:center;gap:8px;margin-top:14px}.bdmore span{font-size:18px;line-height:1}
 .bdvhead .bdvdate{font:600 20px/1.2 var(--f-disp);margin-top:2px}.bdvsrc{font:12px var(--f-mono);color:var(--mut);margin-top:3px}
@@ -877,7 +891,6 @@ html,body{background:#000}
 .balst{font:600 13px var(--f-body)}.balst small{display:block;font:10.5px var(--f-mono);color:var(--mut);font-weight:400;margin-top:3px}
 .bdpost2{padding:12px 0;border-top:1px solid var(--line)}.card h3+.bdpost2{border-top:0;padding-top:4px}.bdpost2>b{font:600 14px var(--f-body)}.bdpost2 p{font-size:13px;color:var(--mut);margin-top:5px}.bdpost2 p b{color:var(--txt);font-weight:600}
 .pmore summary small{font:11px var(--f-mono);color:var(--mut);margin-left:6px}
-.bdpost{margin-top:12px}.bdpost b{font:600 13px var(--f-body)}.bdpost p{font-size:13px;color:var(--mut);margin-top:3px;padding-left:10px;border-left:2px solid var(--line)}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .spwrap{position:relative;display:flex;align-items:center;justify-content:center;gap:12px;margin-top:12px}
@@ -1775,7 +1788,7 @@ $('#impBack').onclick = () => showView('profile');
 // Wischen zwischen Verlauf und Training
 (() => {
   let x0 = null, y0 = null;
-  document.addEventListener('touchstart', e => { if (!MAIN.includes(state.view)) { x0 = null; return; } if (e.target.closest && e.target.closest('input,canvas,.spwheel,.pager,#wkCard,.anachips,.bsheet,.editing')) { x0 = null; return; } x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  document.addEventListener('touchstart', e => { if (!MAIN.includes(state.view)) { x0 = null; return; } if (e.target.closest && e.target.closest('input,canvas,.spwheel,.pager,#wkCard,.anachips,.bsheet,.editing,.bdstage')) { x0 = null; return; } x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
   document.addEventListener('touchend', e => {
     if (x0 == null) return;
     const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
@@ -4930,36 +4943,73 @@ function fatClass(fat) { // Einordnung nach ACE (American Council on Exercise)
   const f = state.profile.sex === 'f', t = f ? [14, 21, 25, 32] : [6, 14, 18, 25];
   return fat < t[0] ? ['Sehr niedrig', C.warn] : fat < t[1] ? ['Athlet', C.good] : fat < t[2] ? ['Fitness', C.good] : fat < t[3] ? ['Durchschnitt', C.warn] : ['Erhöht', C.bad];
 }
+const BD_V = [['v', 'Vorne'], ['r', 'Rechts'], ['h', 'Hinten'], ['l', 'Links']];
+const BD_UM = [ // Umfänge an der Figur: Name, Schlüssel (zwei = L · R), Seite der Beschriftung (0 links, 1 rechts)
+  ['Schulter', ['schulter'], 0], ['Oberarm', ['oaL', 'oaR'], 0], ['Unterarm', ['uaL', 'uaR'], 0], ['Obersch.', ['osL', 'osR'], 0],
+  ['Hals', ['hals'], 1], ['Brust', ['brust'], 1], ['Taille', ['taille'], 1], ['Bauch', ['bauch'], 1], ['Hüfte', ['huefte'], 1], ['Wade', ['usL', 'usR'], 1]];
+function bdUm(circ, pts, src, w) { // Vorne-Bild (Höhe 1024) mit Führungslinien; '' wenn Messpunkte fehlen
+  const all = BD_UM.map(([nm, ks, side]) => {
+    const has = ks.filter(k => circ[k] != null); if (!has.length) return null;
+    const p = pts && pts[ks.length > 1 ? ks[side ? 0 : 1] : ks[0]]; if (!p) return false; // im Vorne-Bild steht die rechte Körperseite links
+    const x = (ks.length > 1 ? (p.l + p.r) / 2 : side ? p.r - (p.r - p.l) * 0.12 : p.l + (p.r - p.l) * 0.12) * w, y = p.y * 1024 + 8;
+    return { side, x, y, ly: y, nm: nm + (ks.length > 1 ? ' ' + has.map(k => k.slice(-1)).join(' · ') : ''), v: has.map(k => bdN(circ[k])).join(' · ') };
+  });
+  const a = all.filter(Boolean); if (!a.length || all.includes(false)) return '';
+  [0, 1].forEach(s => { // Beschriftungen je Seite mit Mindestabstand, damit sich nichts überlappt
+    const c = a.filter(i => i.side === s).sort((p, q) => p.y - q.y);
+    c.forEach((i, j) => { i.ly = Math.max(i.y, j ? c[j - 1].ly + 92 : 40); });
+    for (let j = c.length - 1; j >= 0; j--) c[j].ly = Math.min(c[j].ly, j === c.length - 1 ? 1000 : c[j + 1].ly - 92);
+  });
+  return `<svg class="bdum" viewBox="-175 0 ${w + 350} 1040" role="img" aria-label="Umfänge in cm an der Scan-Figur"><image href="${src}" x="0" y="8" width="${w}" height="1024"/>${a.map(i => {
+    const tx = i.side ? w + 175 : -175, at = i.side ? ' text-anchor="end"' : '';
+    return `<path d="M${i.x.toFixed(1)} ${i.y.toFixed(1)}L${i.side ? w - 96 : 90} ${i.ly.toFixed(1)}H${i.side ? w + 24 : -10}"/><circle cx="${i.x.toFixed(1)}" cy="${i.y.toFixed(1)}" r="6"/><text x="${tx}" y="${(i.ly - 14).toFixed(1)}"${at}>${i.nm}</text><text class="v" x="${tx}" y="${(i.ly + 34).toFixed(1)}"${at}>${i.v}</text>`;
+  }).join('')}</svg>`;
+}
 function renderBody() {
   const c = $('#bodyCard'); if (!c) return;
-  const L = BD.list, n = L[L.length - 1];
+  const n = BD.list[BD.list.length - 1], t = BD.rn = (BD.rn || 0) + 1;
   if (!n) { c.innerHTML = `<h3>Körper</h3><p class="hint" style="margin-top:0">Lade die PDF von deinem Körperscan hoch (z.B. SCANECA über Remedicool) – alle Werte, Umfänge und die Haltungs-Auswertung werden automatisch übernommen.</p><div class="lvrow"><button class="btn" data-bd="pdf">PDF hochladen</button><button class="btn ghost" data-bd="new">Per Hand</button></div>`; bdWire(c); return; }
+  (async () => {
+    const f = await bdFigFor(n.d); let w = 576;
+    if (f) { const im = new Image(); im.src = f.v; try { await im.decode(); w = Math.round(1024 * im.naturalWidth / im.naturalHeight) || w; } catch (e) { } }
+    if (t === BD.rn) bdPaint(c, n, f, w); // inzwischen neu gezeichnet: verwerfen
+  })();
+}
+function bdPaint(c, n, f, w) {
+  const L = BD.list;
   const ref = L.filter(x => x.d <= dayKey(new Date(n.d + 'T12:00').getTime() - 25 * 864e5)).pop() || (L.length > 1 ? L[L.length - 2] : null);
   const delta = (a, b, inv) => { if (a == null || b == null) return ''; const d = a - b; if (Math.abs(d) < 0.05) return ''; const col = inv == null ? 'var(--mut)' : (inv ? d < 0 : d > 0) ? 'var(--good)' : 'var(--bad)'; return `<em style="color:${col}">${d > 0 ? '+' : ''}${bdN(d)}</em>`; };
   const dl = (k, inv) => ref && ref !== n ? delta(n[k], ref[k], inv) : '';
-  const fc = n.fat != null ? fatClass(n.fat) : null, fatKg = n.kg != null && n.fat != null ? n.kg * n.fat / 100 : null;
-  const tiles = BD_F.filter(([k]) => !['kg', 'fat', 'h', 'mh', 'balL', 'balR'].includes(k) && n[k] != null).slice(0, 6).map(([k, nm, u]) => `<div>${nm}<b>${bdN(n[k])}<small>${u ? ' ' + u : ''}</small></b>${dl(k, k === 'lean' || k === 'muscle' || k === 'ffmi' ? false : k === 'bmr' ? null : true)}</div>`).join('');
-  const C0 = n.circ || {}, Cr = (ref && ref !== n && ref.circ) || {}, cd = (k, inv) => delta(C0[k], Cr[k], inv);
-  const circ = [['taille', 'Taille', true], ['bauch', 'Bauch', true], ['brust', 'Brust', false], ['schulter', 'Schulter', false], ['huefte', 'Hüfte', null], ['hals', 'Hals', null]].filter(([k]) => C0[k] != null).map(([k, nm, inv]) => `<div>${nm}<b>${bdN(C0[k])}<small> cm</small></b>${cd(k, inv)}</div>`).join('');
-  const lr = [['oa', 'Oberarm'], ['ua', 'Unterarm'], ['os', 'Oberschenkel'], ['us', 'Unterschenkel']].filter(([k]) => C0[k + 'L'] != null || C0[k + 'R'] != null);
-  const ext = n.ext || {}, groups = {}; Object.entries(ext).forEach(([key, v]) => { const i = key.indexOf(' · '); (groups[key.slice(0, i)] = groups[key.slice(0, i)] || []).push([key.slice(i + 3), v]); });
-  const lrTab = (rows) => `<table class="bdtab"><tr><th></th><th>Links</th><th>Rechts</th><th>Diff.</th></tr>${rows.map(([l, a, b]) => `<tr><td>${esc(l)}</td><td>${bdN(a)}</td><td>${bdN(b)}</td><td>${a != null && b != null && Math.abs(a - b) >= 0.05 ? (a > b ? 'L +' : 'R +') + bdN(Math.abs(a - b)) : '–'}</td></tr>`).join('')}</table>`;
-  const post = n.post || [], pg = {}; post.forEach(x => (pg[x.g] = pg[x.g] || []).push(x.s));
+  const fc = n.fat != null ? fatClass(n.fat) : null, inv = { fat: true, lean: false, ffmi: false, bmi: true, bmr: null, whr: true, whtr: true };
+  const item = (nm, v, u, d, col) => `<div><span class="lbl">${nm}</span><b${col ? ` style="color:${col}"` : ''}>${bdN(v)}${u ? `<small> ${u}</small>` : ''}${d}</b></div>`;
+  const vals = BD_F.filter(([k]) => k in inv && n[k] != null).map(([k, nm, u]) => item(nm, n[k], u, dl(k, inv[k]), k === 'fat' && fc[1])).join('');
+  const big = `<div class="lbl">Gewicht</div><div class="bdbig">${bdN(n.kg)}<small>kg</small></div>${dl('kg', null)}`;
+  const cm = L.slice().reverse().find(x => x.circ && Object.keys(x.circ).length), C1 = cm ? cm.circ : {}, Cr = cm === n && ref && ref !== n && ref.circ || {}, cinv = { taille: true, bauch: true, brust: false, schulter: false };
+  const um = cm && f ? bdUm(C1, f.pts, f.v, w) : '';
+  const circ = um || (cm ? `<div class="bdlist two">${BD_C.filter(([k]) => C1[k] != null).map(([k, nm]) => item(nm, C1[k], 'cm', delta(C1[k], Cr[k], cinv[k] ?? null))).join('')}</div>` : '<p class="hint">Noch keine Umfänge vorhanden.</p>');
+  const old = f && f.d < n.d ? `<p class="hint bdnote">Figur vom ${bdDate(f.d)}</p>` : '';
+  const noFig = !f && !window.__demo && /scaneca/i.test(n.src || '') ? '<p class="hint bdnote">PDF neu hochladen, dann erscheint deine Figur.</p>' : '';
   c.innerHTML = `<h3 class="bdh"><span>Körper <small>${bdDate(n.d)}${ref && ref !== n ? ' · vs. ' + bdDate(ref.d, { day: '2-digit', month: '2-digit' }) : ''}</small></span><button class="minibtn acc" data-bd="pdf">+ PDF</button></h3>
-    <div class="bdtop"><div><span>Gewicht</span><b>${bdN(n.kg)}<small> kg</small></b>${dl('kg', null)}</div><div><span>Körperfett</span><b${fc ? ` style="color:${fc[1]}"` : ''}>${bdN(n.fat)}<small> %</small></b>${dl('fat', true)}${fc ? `<i>${fc[0]}</i>` : ''}</div></div>
-    ${fatKg != null ? `<div class="bdsplit"><i style="flex:${100 - n.fat}"></i><i style="flex:${n.fat}"></i></div><div class="bdlab"><span>Fettfrei ${bdN(Math.round((n.kg - fatKg) * 10) / 10)} kg</span><span>Fett ${bdN(Math.round(fatKg * 10) / 10)} kg</span></div>` : ''}
-    ${tiles ? `<div class="egrid">${tiles}</div>` : ''}
-    ${circ ? `<div class="lbl" style="margin-top:14px">Umfänge</div><div class="egrid" style="margin-top:6px">${circ}</div>` : ''}
-    ${lr.length ? lrTab(lr.map(([k, nm]) => [nm, C0[k + 'L'], C0[k + 'R']])) : ''}
-    ${n.balL != null && n.balR != null ? `<div class="lbl" style="margin-top:14px">Balance – Gewicht auf den Beinen</div><div class="bdsplit bal"><i style="flex:${n.balL}"></i><i style="flex:${n.balR}"></i></div><div class="bdlab"><span>Links ${bdN(n.balL)} %</span><span>Rechts ${bdN(n.balR)} %</span></div>` : ''}
-    ${L.length >= 2 ? '<canvas id="bdChart" height="170" style="margin-top:14px"></canvas>' : ''}
-    <button class="btn ghost bdmore" data-bd="view">Genauer ansehen <span>›</span></button>
-    ${Object.keys(groups).length ? `<details class="pmore"><summary>Arme &amp; Beine im Detail</summary>${Object.entries(groups).map(([g, rows]) => `<div class="lbl" style="margin-top:12px">${esc(g)}${/volumen/i.test(g) ? ' (Liter)' : ' (cm)'}</div>` + lrTab(rows.map(([l, v]) => [l, v.l, v.r]))).join('')}</details>` : ''}
-    ${post.length ? `<details class="pmore"><summary>Haltung (${post.length} Punkte)</summary>${Object.entries(pg).map(([g, ss]) => `<div class="bdpost"><b>${esc(g)}</b>${ss.map(s => `<p>${esc(s)}</p>`).join('')}</div>`).join('')}</details>` : ''}
-    <details class="pmore"><summary>Alle Messungen (${L.length})</summary>${L.slice().reverse().map(x => `<div class="fitem bdrow" data-d="${x.d}"><div>${bdDate(x.d, { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit' })}<small>${x.src ? esc(x.src) : 'per Hand'}</small></div><b>${bdN(x.kg)} kg · ${bdN(x.fat)} %</b><span class="arr" style="color:var(--mut)">›</span></div>`).join('')}
-      <button class="btn ghost" data-bd="new" style="margin-top:10px">Messung per Hand eintragen</button></details>`;
+    <div class="bdseg"><button data-um="0">Werte</button><button data-um="1">Umfänge</button></div>
+    <div data-p="0">${f ? `<div class="bdstage"><div class="bdfloor"></div><img class="bdfig" alt="Scan-Figur" draggable="false"><div class="bdinfo">${big}<div class="bdlist">${vals}</div></div></div>
+      <div class="bdviews">${BD_V.map(([, nm], i) => `<button data-v="${i}">${nm}</button>`).join('')}</div>${old}` : `<div class="bdflat">${big}<div class="bdlist two">${vals}</div></div>${noFig}`}</div>
+    <div data-p="1">${cm && cm !== n ? `<p class="hint bdnote">Umfänge vom ${bdDate(cm.d)}</p>` : ''}${circ}${um ? old : noFig}</div>
+    <button class="btn ghost bdmore" data-bd="view">Genauer ansehen <span>›</span></button>`;
   bdWire(c);
-  if (L.length >= 2) requestAnimationFrame(() => { const cv = $('#bdChart'); if (cv && cv.clientWidth) drawBody(cv); });
+  const show = () => { // gewählte Ansicht bleibt beim Neuzeichnen erhalten (BD.um, BD.view)
+    c.querySelectorAll('[data-p]').forEach(p => { p.hidden = +p.dataset.p !== (BD.um || 0); });
+    c.querySelectorAll('[data-um]').forEach(b => b.classList.toggle('on', +b.dataset.um === (BD.um || 0)));
+    c.querySelectorAll('[data-v]').forEach(b => b.classList.toggle('on', +b.dataset.v === (BD.view || 0)));
+    const img = c.querySelector('.bdfig'); if (img) img.src = f[BD_V[BD.view || 0][0]];
+  };
+  c.querySelectorAll('[data-um]').forEach(b => b.onclick = () => { BD.um = +b.dataset.um; show(); });
+  c.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { BD.view = +b.dataset.v; show(); });
+  const st = c.querySelector('.bdstage'); let x0 = null, y0 = null;
+  if (st) { // Wischen über die Figur: im Kreis durch die vier Ansichten
+    st.onpointerdown = e => { x0 = e.clientX; y0 = e.clientY; }; st.onpointercancel = () => { x0 = null; };
+    st.onpointerup = e => { if (x0 == null) return; const dx = e.clientX - x0, dy = e.clientY - y0; x0 = null; if (OV.edit || OV.justEdited || Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy)) return; BD.view = ((BD.view || 0) + (dx < 0 ? 1 : 3)) % 4; show(); };
+  }
+  show();
 }
 function bdWire(c) {
   c.querySelectorAll('[data-bd="pdf"]').forEach(b => b.onclick = () => $('#bdFile').click());
@@ -5908,7 +5958,7 @@ function startDemo() {
   JR.d = { days: jd, rem: JR_REM(), custom: [], hidden: [] };
   const bar = document.createElement('div'); bar.id = 'demoBar'; bar.innerHTML = '<span>DEMO-MODUS · Beispiel-Daten, nichts wird gespeichert</span><button id="demoEnd">Beenden</button>';
   document.body.prepend(bar); $('#demoEnd').onclick = () => { location.href = location.pathname; };
-  renderHistory(); renderFight(); renderWhoop(); renderToday(); renderPerf(); renderNew();
+  renderHistory(); renderFight(); renderWhoop(); renderToday(); renderPerf(); renderNew(); renderBody();
   // Simulierter Brustgurt: Puls wandert rauf und runter, damit man Training starten und die Zonen-Säulen sehen kann
   live.connected = true; live.dev = { name: 'Demo-Gurt' }; live.bat = 90; live.wantConnected = true;
   setInterval(() => { const t = Date.now() / 1000, m = state.profile.max; live.hr = Math.round(m * (0.72 + 0.2 * Math.sin(t / 9) + 0.05 * Math.sin(t / 2.3))); live.hrAt = Date.now(); if (!live.running && state.view === 'start') renderLive(); }, 1000);
