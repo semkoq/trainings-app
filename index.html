@@ -5081,13 +5081,97 @@ function bdLoadPdf() {
     s.onerror = () => { BD.pdfp = null; s.remove(); no(new Error('PDF-Leser konnte nicht geladen werden (offline?).')); }; document.head.appendChild(s);
   }));
 }
-async function bdPdfItems(file) {
-  const lib = await bdLoadPdf(), doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise, out = [];
+async function bdPdfOpen(file) { return (await bdLoadPdf()).getDocument({ data: new Uint8Array(await file.arrayBuffer()), isOffscreenCanvasSupported: false }).promise; } // ohne OffscreenCanvas: Bilder kommen als Pixel statt als Bitmap
+async function bdPdfItems(doc) {
+  const out = [];
   for (let p = 1; p <= Math.min(doc.numPages, 10); p++) {
     const pg = await doc.getPage(p), vp = pg.getViewport({ scale: 1 }), tc = await pg.getTextContent();
     tc.items.forEach(it => { const s = (it.str || '').trim(); if (!s) return; out.push({ s, p, pw: vp.width, x: it.transform[4], y: vp.height - it.transform[5], w: it.width || s.length * 5, h: Math.abs(it.transform[3]) || 10 }); });
   }
   return out;
+}
+// ---- PDF: 3D-Scan-Figur (vorne, rechts, hinten, links) aus den Bildern holen. Bleibt auf dem Gerät. ----
+const BD_PY = { hals: 0.145, schulter: 0.217, brust: 0.278, taille: 0.386, bauch: 0.435, huefte: 0.503, oa: 0.308, ua: 0.444, os: 0.635, us: 0.771 }; // Messhöhe als Anteil der Figurhöhe
+async function bdPageImgs(pg) { // alle Bilder einer Seite mit Lage (x, y = Mitte, h = Höhe; y nach oben)
+  const { OPS: O, Util: U } = pdfjsLib, ol = await pg.getOperatorList(), hits = [], st = []; let m = [1, 0, 0, 1, 0, 0];
+  ol.fnArray.forEach((fn, i) => {
+    const a = ol.argsArray[i];
+    if (fn === O.save) st.push(m); else if (fn === O.restore || fn === O.paintFormXObjectEnd) m = st.pop() || m;
+    else if (fn === O.transform) m = U.transform(m, a);
+    else if (fn === O.paintFormXObjectBegin) { st.push(m); if (a[0]) m = U.transform(m, a[0]); }
+    else if (fn === O.paintImageXObject) hits.push({ id: a[0], x: m[4] + (m[0] + m[2]) / 2, y: m[5] + (m[1] + m[3]) / 2, h: Math.hypot(m[2], m[3]) });
+  });
+  const get = id => new Promise(ok => { const t = setTimeout(() => ok(null), 8000); (id.startsWith('g_') ? pg.commonObjs : pg.objs).get(id, o => { clearTimeout(t); ok(o); }); });
+  const by = {}; for (const id of new Set(hits.map(o => o.id))) by[id] = bdFigImg(await get(id));
+  return hits.map(o => ({ ...o, im: by[o.id] })).filter(o => o.im);
+}
+function bdFigImg(o) { // nur Figuren: etwa 9:16, groß genug, freigestellt, grau; sonst null
+  if (!o || !o.data || o.height < 400 || Math.abs(o.width / o.height - 9 / 16) > 0.03 || o.data.length !== o.width * o.height * 4) return null;
+  const { data: D, width: w, height: h } = o; let n = 0, grey = 0, x0 = w, x1 = 0, y0 = h, y1 = 0;
+  for (let i = 0, p = 0; p < w * h; i += 4, p++) if (D[i + 3] > 127) { const x = p % w, y = (p - x) / w; n++; if (Math.max(D[i], D[i + 1], D[i + 2]) - Math.min(D[i], D[i + 1], D[i + 2]) < 40) grey++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  return n > w * h * 0.05 && n < w * h * 0.7 && grey > n * 0.8 ? { D, w, h, x0, x1, y0, y1 } : null;
+}
+const bdRuns = (im, y) => { const r = []; for (let x = 0, s = -1; x <= im.w; x++) { const on = x < im.w && im.D[(y * im.w + x) * 4 + 3] > 127; if (on && s < 0) s = x; if (!on && s >= 0) { if (x - s > im.w * 0.01) r.push([s, x - 1]); s = -1; } } return r; }; // zusammenhängende Körperstücke einer Zeile
+const bdLook = im => { const mid = (a, b) => { let s = 0, n = 0; for (let y = Math.round(im.y0 + (im.y1 - im.y0) * a); y < im.y0 + (im.y1 - im.y0) * b; y++) for (const [l, r] of bdRuns(im, y)) { s += (l + r) / 2 * (r - l); n += r - l; } return n ? s / n : 0; }; return Math.sign(mid(0.975, 0.995) - mid(0.88, 0.93)); }; // Blickrichtung: Zehen links (-1) oder rechts (1) vom Schienbein
+function bdUnline(im) { // Lotlinie, Skelettlinie und Punkte aus dem Haltungsbild rechnen; null = klappt nicht sicher
+  const { w, h } = im, D = new Uint8ClampedArray(im.D), S = h / 1024, N = w * h, blue = (p, t) => D[p * 4 + 3] > 40 && D[p * 4 + 2] - D[p * 4] > t;
+  const B = new Uint8Array(N), M = new Uint8Array(N); for (let p = 0; p < N; p++) if (blue(p, 16)) B[p] = 1;
+  const R = Math.max(2, Math.round(3 * S)), E = new Uint8Array(N), disc = []; for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) if (x * x + y * y <= R * R) disc.push([x, y]);
+  for (let y = R; y < h - R; y++) for (let x = R; x < w - R; x++) if (B[y * w + x] && disc.every(([a, b]) => B[(y + b) * w + x + a])) E[y * w + x] = 1; // dünne Linie schrumpft weg, Punkte bleiben
+  const P = []; for (let p = 0; p < N; p++) if (E[p]) { let sx = 0, sy = 0, n = 0; const q = [p]; E[p] = 0; while (q.length) { const c = q.pop(), x = c % w; sx += x; sy += (c - x) / w; n++; for (const d of [-w - 1, -w, -w + 1, -1, 1, w - 1, w, w + 1]) if (E[c + d]) { E[c + d] = 0; q.push(c + d); } } if (n >= 4) P.push([sx / n, sy / n]); }
+  if (P.length !== 5) return null;
+  P.sort((a, b) => a[1] - b[1]);
+  for (let p = 0; p < N; p++) if (B[p]) for (const d of [0, -1, 1, -w, w]) if (p + d >= 0 && p + d < N) M[p + d] = 1;
+  for (let i = 0; i < 4; i++) { const [ax, ay] = P[i], [bx, by] = P[i + 1], L = Math.hypot(bx - ax, by - ay), hw = 2 * S * L / Math.max(1, by - ay); for (let y = Math.round(ay); y <= by; y++) { const x = ax + (bx - ax) * (y - ay) / Math.max(1, by - ay); for (let k = Math.ceil(x - hw); k <= x + hw; k++) M[y * w + k] = 1; } }
+  let m = 0, body = 0; for (let p = 0; p < N; p++) if (D[p * 4 + 3] > 127) { body++; m += M[p]; } if (m > body * 0.2) return null;
+  const op = (x, y) => x >= 0 && x < w && D[(y * w + x) * 4 + 3] > 127, edge = [];
+  const put = (y, a, b, s, e) => { for (let x = s; x < e; x++) { const t = a && b ? (x - s + 1) / (e - s + 1) : a ? 0 : 1, i = (y * w + x) * 4; for (let c = 0; c < 3; c++) D[i + c] = (a ? D[a + c] : 0) * (1 - t) + (b ? D[b + c] : 0) * t; D[i + 3] = a || b ? 255 : 0; } };
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (M[y * w + x]) { // waagerecht zwischen den Nachbarn füllen
+    const s = x; while (x < w && M[y * w + x]) x++;
+    const l = op(s - 1, y), r = op(x, y); put(y, l && (y * w + s - 1) * 4, r && (y * w + x) * 4, s, x); if (l !== r) edge.push({ y, s, e: x, l });
+  }
+  const Q = new Uint8ClampedArray(D), DIR = []; for (let k = 0; k < 16; k++) DIR.push([Math.cos(k * Math.PI / 16), Math.sin(k * Math.PI / 16)]);
+  const ray = (x, y, dx, dy) => { for (let k = 1; k < 40 * S; k++) { const a = Math.round(x + dx * k), b = Math.round(y + dy * k); if (a < 0 || b < 0 || a >= w || b >= h) return null; if (!M[b * w + a]) return op(a, b) ? [(b * w + a) * 4, k] : null; } return null; };
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (M[y * w + x]) { // breite Stellen (Punkte): in die Richtung füllen, in der beide Enden am besten zusammenpassen, damit Kanten weiterlaufen
+    const s = x; while (x < w && M[y * w + x]) x++;
+    if (x - s <= 8 * S || !op(s - 1, y) || !op(x, y)) continue;
+    for (let q = s; q < x; q++) {
+      let W = 0; const c = [0, 0, 0]; for (const [dx, dy] of DIR) { const a = ray(q, y, dx, dy), b = ray(q, y, -dx, -dy); if (!a || !b) continue; const f = Math.exp(-Math.abs(D[a[0] + 1] - D[b[0] + 1]) / 5) / (a[1] + b[1]) ** 2, u = b[1] / (a[1] + b[1]); W += f; for (let i = 0; i < 3; i++) c[i] += f * (D[a[0] + i] * u + D[b[0] + i] * (1 - u)); }
+      if (W) for (let i = 0; i < 3; i++) Q[(y * w + q) * 4 + i] = c[i] / W;
+    }
+  }
+  D.set(Q);
+  for (let i = 0; i < edge.length;) { // Körperkante lag unter der Linie: harte Kante, gleitend vom Eintritt bis zum Austritt
+    let j = i; while (j + 1 < edge.length && edge[j + 1].y === edge[j].y + 1 && edge[j + 1].l === edge[i].l) j++;
+    const end = (g, y) => { const full = y >= 0 && y < h && op(g.s - 1, y) && op(g.e, y); return full === g.l ? g.e : g.s; }, a = end(edge[i], edge[i].y - 1), b = end(edge[j], edge[j].y + 1);
+    for (let k = i; k <= j; k++) { const g = edge[k], c = Math.round(a + (b - a) * (k - i + 1) / (j - i + 2)); for (let x = g.s; x < g.e; x++) if (g.l ? x >= c : x < c) D.fill(0, (g.y * w + x) * 4, (g.y * w + x) * 4 + 4); }
+    i = j + 1;
+  }
+  for (let k = 0; k < 4; k++) { Q.set(D); for (let p = w + 1; p < N - w - 1; p++) if (M[p] && Q[p * 4 + 3]) for (let c = 0; c < 3; c++) { let s = 0, n = 0; for (const d of [-w - 1, -w, -w + 1, -1, 0, 1, w - 1, w, w + 1]) if (Q[(p + d) * 4 + 3] > 127) { s += Q[(p + d) * 4 + c]; n++; } if (n) D[p * 4 + c] = s / n; } } // Nähte nur in der gefüllten Fläche glätten
+  let rest = 0; for (let p = 0; p < N; p++) if (blue(p, 24)) rest++; return rest > N * 0.0001 ? null : { ...im, D };
+}
+function bdPts(im) { // Messpunkte Vorne-Bild: { y, l, r } als Anteil von Bildhöhe/-breite, l/r = linke/rechte Kante im Bild (rechte Körperseite steht links)
+  const H = im.y1 - im.y0, out = {}, Y = k => Math.round(im.y0 + H * BD_PY[k]), set = (k, y, [l, r]) => { out[k] = { y: y / im.h, l: l / im.w, r: (r + 1) / im.w }; };
+  const find = (y, n) => { for (let i = 0; i < H * 0.06; i++) { const r = bdRuns(im, y + i); if (r.length >= n) return r; } return null; }; // Arm liegt noch am Körper: etwas tiefer nachsehen
+  const all = y => { const r = bdRuns(im, y); return r.length ? [r[0][0], r[r.length - 1][1]] : [im.x0, im.x1]; };
+  for (const k of ['hals', 'schulter']) set(k, Y(k), all(Y(k)));
+  for (const k of ['brust', 'taille', 'bauch', 'huefte']) { const r = find(Y(k), 3); set(k, Y(k), r ? [r[1][0], r[r.length - 2][1]] : all(Y(k))); }
+  for (const k of ['oa', 'ua', 'os', 'us']) { const y = Y(k), [a, b] = all(y), r = find(y, k[0] === 'o' && k[1] === 's' || k === 'us' ? 2 : 3), q = (b - a) / 6, wl = r ? r[0][1] - r[0][0] : q, wr = r ? r[r.length - 1][1] - r[r.length - 1][0] : q; set(k + 'R', y, [a, a + wl]); set(k + 'L', y, [b - wr, b]); }
+  return out;
+}
+const bdBlob = im => new Promise((ok, no) => { const c = document.createElement('canvas'); c.width = im.w; c.height = im.h; c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(im.D), im.w, im.h), 0, 0); c.toBlob(b => b ? ok(b) : no(new Error('Bild')), 'image/webp', 0.9); }); // kann der Browser kein WebP, wird es PNG
+async function bdFigs(doc) { // { v, r, h, l, pts } oder null, wenn die PDF keine sicher erkannte Figur enthält
+  try {
+    const row = (await bdPageImgs(await doc.getPage(1))), low = Math.min(...row.map(o => o.y)), [v, r, b, more] = row.filter(o => Math.abs(o.y - low) < o.h * 0.2).sort((p, q) => p.x - q.x).map(o => o.im);
+    const wd = im => im.x1 - im.x0; if (!b || more || Math.min(wd(v), wd(b)) < wd(r) * 1.4 || bdLook(r) !== 1) return null;
+    for (let p = 2; p <= Math.min(doc.numPages, 10); p++) {
+      const pg = await doc.getPage(p), tx = (await pg.getTextContent()).items.map(i => (i.str || '').trim().toLowerCase()); if (!tx.includes('neigung') || !tx.includes('winkel')) continue;
+      const two = (await bdPageImgs(pg)).filter(o => wd(o.im) * 1.4 < wd(v)).sort((p, q) => p.x - q.x), l = two.length === 2 && two[1].im; if (!l || bdLook(l) !== -1) continue;
+      let c = null; try { c = bdUnline(l); } catch (e) { } // Notausgang: Bild mit Linien
+      const [bv, br, bh, bl] = await Promise.all([v, r, b, c || l].map(bdBlob)); return { v: bv, r: br, h: bh, l: bl, pts: bdPts(v) };
+    }
+  } catch (e) { console.warn('Scan-Figur nicht lesbar', e); }
+  return null;
 }
 const numIn = s => { const m = String(s).replace(/−/g, '-').match(/(\d{1,4}(?:[.,]\d{1,2})?)/); return m ? pnum(m[1]) : null; };
 function bdNear(items, it, lo, hi, used, below) { // Zahl rechts daneben (gleiche Zeile), sonst direkt darunter
@@ -5170,14 +5254,16 @@ function bdParse(items) {
 }
 $('#bdFile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  toast('Lese PDF …');
+  toast('Lese PDF …'); let doc = null;
   try {
-    const items = await bdPdfItems(f);
+    doc = await bdPdfOpen(f); const items = await bdPdfItems(doc);
     if (!items.length) { toast('In der PDF steht kein lesbarer Text – bitte Werte per Hand eintragen.'); openBody({ d: dayKey(new Date()), src: f.name, note: 'Kein Text in der PDF gefunden.' }, true); return; }
     const r = bdParse(items), n = BD_F.filter(([k]) => r[k] != null).length + Object.keys(r.circ || {}).length;
     const src = /scaneca/i.test(items.map(i => i.s).join(' ')) ? 'SCANECA 3D-Scan' : f.name.replace(/\.pdf$/i, '');
-    openBody({ d: r.d || dayKey(new Date()), ...r, src, note: n ? `${n} Werte aus der PDF erkannt${r.d ? '' : ' (kein Datum gefunden – heute eingesetzt)'}. Bitte kurz prüfen, dann speichern.` : 'Keine Werte erkannt – bitte per Hand eintragen.' }, true);
+    const figs = await Promise.race([bdFigs(doc), new Promise(ok => setTimeout(() => ok(null), 15000))]); // Scan-Figur (Blobs) oder null, höchstens 15 s; nur im Bearbeiten-Objekt, nie in BD.list
+    openBody({ d: r.d || dayKey(new Date()), ...r, src, figs, note: n ? `${n} Werte aus der PDF erkannt${r.d ? '' : ' (kein Datum gefunden – heute eingesetzt)'}. Bitte kurz prüfen, dann speichern.` : 'Keine Werte erkannt – bitte per Hand eintragen.' }, true);
   } catch (err) { toast(err.message || 'PDF konnte nicht gelesen werden.'); }
+  finally { if (doc) doc.destroy().catch(() => { }); }
 };
 
 // ===================== ÜBERBLICK ALS WIDGETS: verschieben, groß/klein, ausblenden =====================
